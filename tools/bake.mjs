@@ -117,12 +117,12 @@ async function main() {
     const buf = Buffer.from(ta.buffer, ta.byteOffset, ta.byteLength);
     fs.writeFileSync(path.join(dataDir, `${name}.bin.gz`), zlib.gzipSync(buf, { level: 9 }));
   };
-  for (const k of ['cls', 'road', 'hgt', 'bathy', 'buildings']) out(k, layers[k]);
+  for (const k of ['cls', 'road', 'roads', 'hgt', 'bathy', 'buildings']) out(k, layers[k]);
   fs.writeFileSync(path.join(dataDir, 'bermuda.json'), JSON.stringify(meta));
   fs.writeFileSync(path.join(dataDir, 'ATTRIBUTION.txt'),
     'Map data © OpenStreetMap contributors, available under the Open Database Licence (ODbL) — https://www.openstreetmap.org/copyright\n' +
     'Elevation & bathymetry: Terrain Tiles (Mapzen / AWS Open Data), derived from SRTM, GEBCO and other public sources.\n');
-  log('done. Land area', meta.stats.landKm2, 'km²;', meta.stats.buildings, 'buildings;', meta.stats.roads, 'road ways');
+  log('done. Land area', meta.stats.landKm2, 'km²;', meta.stats.buildings, 'buildings;', meta.stats.roads, 'road ways (' + meta.stats.roadKm + ' km)');
   log('class areas (km²):', JSON.stringify(meta.stats.classKm2));
 }
 

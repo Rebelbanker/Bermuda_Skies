@@ -31,6 +31,49 @@ function sweptWing(points, thickness, color, doubleSide = true) {
   return m;
 }
 
+// A control surface: a flat plate (outline `pts` = [x, z] corners in the parent's frame, y = `y`)
+// hinged on the line a -> b (its first two corners). setAngle(rad) swings the trailing edge down
+// for a positive angle (the hinge axis points from a to b).
+function hingedSurface(pts, y, thickness, color) {
+  const [a, b] = pts;
+  const pivot = new THREE.Group();
+  pivot.position.set(a[0], y, a[1]);
+  const axis = new THREE.Vector3(b[0] - a[0], 0, b[1] - a[1]).normalize();
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0] - a[0], pts[i][1] - a[1]);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
+  g.translate(0, 0, -thickness / 2);
+  g.rotateX(Math.PI / 2);                       // shape (x, y) -> (x, z); thickness along y
+  const mesh = new THREE.Mesh(g, mat(color, 0.5, 0.5, { side: THREE.DoubleSide }));
+  pivot.add(mesh);
+  // trailing edge down = rotation about the hinge axis that takes +z (aft) to −y
+  const sense = axis.x >= 0 ? 1 : -1;
+  return {
+    pivot,
+    setAngle(rad) { pivot.quaternion.setFromAxisAngle(axis, sense * rad); },
+  };
+}
+// the same for the fin's rudder: pts are [z, y] corners (hinge first); + angle = trailing edge right
+function hingedRudder(pts, thickness, color) {
+  const [a, b] = pts;
+  const pivot = new THREE.Group();
+  pivot.position.set(0, a[1], a[0]);
+  const axis = new THREE.Vector3(0, b[1] - a[1], b[0] - a[0]).normalize();
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0);
+  for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0] - a[0], pts[i][1] - a[1]);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
+  g.translate(0, 0, -thickness / 2);
+  g.rotateY(-Math.PI / 2);                       // shape x -> world z (aft), shape y -> world y
+  const mesh = new THREE.Mesh(g, mat(color, 0.5, 0.5, { side: THREE.DoubleSide }));
+  pivot.add(mesh);
+  const sense = axis.y >= 0 ? 1 : -1;
+  return { pivot, setAngle(rad) { pivot.quaternion.setFromAxisAngle(axis, sense * rad); } };
+}
+
 export function createJet({ gaugeCanvas }) {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -85,15 +128,23 @@ export function createJet({ gaugeCanvas }) {
     bodyGroup.add(intake);
   }
 
-  // wings (swept, low mid)
-  const wingPts = [[0.42, 0], [5.45, 1.9], [5.45, 3.0], [0.42, 2.35]];
-  const wingR = sweptWing(wingPts, 0.16, 0x8d939c);
-  wingR.position.set(0, 0.12, -0.7);
-  bodyGroup.add(wingR);
-  const wingL = sweptWing(wingPts, 0.16, 0x8d939c);
-  wingL.scale.x = -1;
-  wingL.position.set(0, 0.12, -0.7);
-  bodyGroup.add(wingL);
+  // wings (swept, shoulder-mounted): the fixed part, with the trailing edge cut back for the
+  // flaps (inboard) and ailerons (outboard), which are hinged and move with the controls
+  const teAt = (x) => 2.35 + (3.0 - 2.35) * (x - 0.42) / (5.45 - 0.42);      // trailing edge (wing frame)
+  const CS = 0.42, XF = 2.9;                                               // surface chord, flap / aileron split
+  const wingPts = [[0.42, 0], [5.45, 1.9], [5.45, 3.0 - CS], [0.42, 2.35 - CS]];
+  const surfaces = { ailR: null, ailL: null, flapR: null, flapL: null, elevR: null, elevL: null, rudder: null };
+  for (const side of [1, -1]) {
+    const wing = sweptWing(wingPts, 0.16, 0x8d939c);
+    if (side < 0) wing.scale.x = -1;
+    wing.position.set(0, 0.12, -0.7);
+    bodyGroup.add(wing);
+    // (children of the wing: the left one is mirrored with it)
+    const flap = hingedSurface([[0.42, 2.35 - CS], [XF, teAt(XF) - CS], [XF, teAt(XF)], [0.42, 2.35]], 0, 0.1, 0x7f858e);
+    const ail = hingedSurface([[XF, teAt(XF) - CS], [5.45, 3.0 - CS], [5.45, 3.0], [XF, teAt(XF)]], 0, 0.1, 0x9aa0a9);
+    wing.add(flap.pivot, ail.pivot);
+    if (side > 0) { surfaces.flapR = flap; surfaces.ailR = ail; } else { surfaces.flapL = flap; surfaces.ailL = ail; }
+  }
 
   // wingtip fuel tanks
   for (const s of [-1, 1]) {
@@ -103,22 +154,25 @@ export function createJet({ gaugeCanvas }) {
     bodyGroup.add(tank);
   }
 
-  // horizontal stabilizers
-  const stabPts = [[0.35, 0], [2.7, 1.05], [2.7, 1.95], [0.35, 1.45]];
-  const stabR = sweptWing(stabPts, 0.12, 0x878d96);
-  stabR.position.set(0, 0.12, 4.55);
-  bodyGroup.add(stabR);
-  const stabL = sweptWing(stabPts, 0.12, 0x878d96);
-  stabL.scale.x = -1;
-  stabL.position.set(0, 0.12, 4.55);
-  bodyGroup.add(stabL);
+  // horizontal stabilizers + elevators
+  const EC = 0.38;
+  const stabPts = [[0.35, 0], [2.7, 1.05], [2.7, 1.95 - EC], [0.35, 1.45 - EC]];
+  for (const side of [1, -1]) {
+    const stab = sweptWing(stabPts, 0.12, 0x878d96);
+    if (side < 0) stab.scale.x = -1;
+    stab.position.set(0, 0.12, 4.55);
+    bodyGroup.add(stab);
+    const elev = hingedSurface([[0.35, 1.45 - EC], [2.7, 1.95 - EC], [2.7, 1.95], [0.35, 1.45]], 0, 0.08, 0x9aa0a9);
+    stab.add(elev.pivot);
+    if (side > 0) surfaces.elevR = elev; else surfaces.elevL = elev;
+  }
 
-  // vertical fin
+  // vertical fin + rudder
   const finShape = new THREE.Shape();
   finShape.moveTo(0, 0);
   finShape.lineTo(1.55, 2.25);
-  finShape.lineTo(2.15, 2.25);
-  finShape.lineTo(2.65, 0);
+  finShape.lineTo(1.72, 2.25);
+  finShape.lineTo(2.1, 0);
   finShape.closePath();
   const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.12, bevelEnabled: false });
   finGeo.translate(0, 0, -0.06);
@@ -126,6 +180,10 @@ export function createJet({ gaugeCanvas }) {
   const fin = new THREE.Mesh(finGeo, mat(0x9aa0a9, 0.5, 0.5, { side: THREE.DoubleSide }));
   fin.position.set(0, 0.28, 4.75);
   bodyGroup.add(fin);
+  const rudder = hingedRudder([[2.1, 0], [1.72, 2.25], [2.15, 2.25], [2.65, 0]], 0.1, 0xa8aeb7);
+  rudder.pivot.position.add(fin.position);
+  bodyGroup.add(rudder.pivot);
+  surfaces.rudder = rudder;
 
   // nozzle + glow
   const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.6, 16), darkMat);
@@ -180,9 +238,10 @@ export function createJet({ gaugeCanvas }) {
     gearGroup.add(g);
     gearUnits.push({ group: g, baseY: -0.55 });
   }
-  makeGear(0, -4.1, 0.34, 0.72);   // nose
-  makeGear(-0.95, 0.95, 0.46, 0.85); // mains
-  makeGear(0.95, 0.95, 0.46, 0.85);
+  // wheels sit on the flight model's contact points (airframes.js): nose (0, −1.6, −4.1), mains (±0.95, −1.6, 1.35)
+  makeGear(0, -4.1, 0.34, 0.71);   // nose
+  makeGear(-0.95, 1.35, 0.46, 0.59); // mains
+  makeGear(0.95, 1.35, 0.46, 0.59);
 
   // ---- cockpit interior (visible in cockpit view)
   const dashMat = new THREE.MeshStandardMaterial({ color: 0x20242b, roughness: 0.8 });
@@ -234,6 +293,18 @@ export function createJet({ gaugeCanvas }) {
     }
   }
 
+  // control surfaces from the flight model's surface positions (−1..1): + elevator = trailing edge
+  // up (nose up), + aileron = roll right (right aileron up), + rudder = trailing edge right
+  const DEF = { e: 0.35, a: 0.3, r: 0.4, flap: 0.45 };
+  function setSurfaces(surf) {
+    if (!surf) return;
+    const e = surf.e || 0, a = surf.a || 0, r = surf.r || 0, f = surf.flap || 0;
+    surfaces.elevR.setAngle(-e * DEF.e); surfaces.elevL.setAngle(-e * DEF.e);
+    surfaces.ailR.setAngle(-a * DEF.a); surfaces.ailL.setAngle(a * DEF.a);
+    surfaces.flapR.setAngle(f * DEF.flap); surfaces.flapL.setAngle(f * DEF.flap);
+    surfaces.rudder.setAngle(r * DEF.r);
+  }
+
   function setThrottleGlow(throttle) {
     glowMat.color.setHSL(0.05 + throttle * 0.05, 1, 0.35 + throttle * 0.3);
     glow.visible = throttle > 0.02;
@@ -241,7 +312,7 @@ export function createJet({ gaugeCanvas }) {
 
   return {
     root, bodyGroup, cockpitGroup, gearGroup,
-    setGearT, setThrottleGlow,
+    setGearT, setThrottleGlow, setSurfaces,
     beaconMat,
     gearTarget: 0,
   };

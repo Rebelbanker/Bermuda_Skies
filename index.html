@@ -51,14 +51,16 @@
     <div class="controls">
       <div class="controls-title">CONTROLS · DOS F-15 STRIKE EAGLE III STYLE</div>
       <div class="ctl-grid">
-        <span><b>↑ / ↓</b></span><span>Stick forward / back (nose <span data-pitch-up>dive</span> / <span data-pitch-down>climb</span>)</span>
-        <span><b>← / →</b></span><span>Roll left / right — release to hold the bank</span>
+        <span><b>↑ / ↓</b></span><span>Stick forward / back (nose <span data-pitch-up>dive</span> / <span data-pitch-down>climb</span>) — hold for more, it springs back to the trim when you let go</span>
+        <span><b>← / →</b></span><span>Stick left / right (roll) · paraglider: brake toggles</span>
+        <span><b>[</b> / <b>]</b> · <b>SHIFT ↑ / ↓</b></span><span>Trim nose down / up (paraglider: trimmers fast / slow)</span>
+        <span><b>F</b></span><span>ASSIST on / off — auto-trim, bank hold, coordinated turns, stall &amp; g protection (starts off: raw stick and rudder)</span>
         <span><b>=</b> / <b>-</b></span><span>Throttle up / down (hold to keep moving)</span>
         <span><b>SHIFT =</b> / <b>SHIFT -</b></span><span>Max / min power</span>
         <span><b>A</b></span><span>Afterburner (jet; lights at full power)</span>
         <span><b>P</b></span><span>Autopilot — wings level, altitude hold (light aircraft: + auto-throttle)</span>
         <span><b>G</b> · <b>B</b></span><span>Landing gear (jet) · Brakes (wheels / airbrake)</span>
-        <span><b>Q / E</b></span><span>Rudder (also ← / → steer on the ground)</span>
+        <span><b>Q / E</b></span><span>Rudder (also ← / → steer on the ground) · paraglider: weight shift</span>
         <span><b>F1 F2 F3 F5 F6</b> · <b>V</b></span><span>Cockpit · HUD · Rear · Chase · Side · toggle</span>
         <span><b>Z / X</b></span><span>Zoom in / out</span>
         <span><b>H</b> / <b>SHIFT H</b> · <b>D</b></span><span>HUD brighter / dimmer · Declutter</span>
@@ -68,8 +70,7 @@
       </div>
     </div>
     <div class="tips" id="menuTips">
-      <b>Tips:</b> SHIFT = for full power, rotate with ↓ at ~110-125 kts · tap ← / → to bank, release to hold
-      the turn · the jet auto-trims, so hands-off holds level · Mac F-keys may need fn · land on 12/30 with gear down (G)
+      <b>Tips:</b> real stick and rudder: trim with [ / ] until it flies hands-off · F = ASSIST
     </div>
     <div class="tips" style="opacity:.6;font-size:11px">Map data © OpenStreetMap contributors (ODbL) · elevation &amp; bathymetry from Mapzen/AWS Terrain Tiles. HUD heading is magnetic (Bermuda variation ≈ 14°W).</div>
   </div>
@@ -91,7 +92,7 @@
 <div id="pause" class="overlay hidden">
   <div class="panel">
     <h2>PAUSED</h2>
-    <p class="crash-reason">↑ / ↓ stick (ultralight / paraglider: faster / slower) · ← / → roll or turn · = / - throttle (SHIFT max / min) · P autopilot · B brakes · A afterburner &amp; G gear (jet) · F1–F6 / V views · SHIFT T time</p>
+    <p class="crash-reason">↑ / ↓ stick (paraglider: speed bar / brakes) · ← / → roll (paraglider: toggles) · Q / E rudder (weight shift) · [ / ] trim · F ASSIST · = / - throttle (SHIFT max / min) · P autopilot · B brakes · A afterburner &amp; G gear (jet) · F1–F6 / V views · SHIFT T time</p>
     <div class="btn-col">
       <button id="btnResume" class="btn primary">Resume <small>(ESC)</small></button>
       <button id="btnMenu2" class="btn">Quit to menu</button>
@@ -104,10 +105,11 @@
   <div class="controls small">
     <div class="ctl-grid">
       <span><b>↑ / ↓</b></span><span>Stick fwd / back</span>
-      <span><b>← / →</b></span><span>Roll (release = hold bank)</span>
+      <span><b>← / →</b></span><span>Roll / PPG toggles</span>
+      <span><b>[ / ]</b> · <b>F</b></span><span>Trim dn / up · ASSIST</span>
       <span><b>= / -</b> (SHIFT max/min)</span><span>Throttle</span>
       <span><b>A</b> · <b>P</b></span><span>Afterburner · Autopilot</span>
-      <span><b>G</b> · <b>B</b> · <b>Q / E</b></span><span>Gear · Brakes · Rudder</span>
+      <span><b>G</b> · <b>B</b> · <b>Q / E</b></span><span>Gear · Brakes · Rudder / weight shift</span>
       <span><b>F1 F2 F3 F5 F6 / V</b></span><span>Views</span>
       <span><b>Z / X</b> · <b>H</b> · <b>D</b></span><span>Zoom · HUD bright · Declutter</span>
       <span><b>SHIFT T / T</b> · <b>I</b></span><span>Time 2–8x / 1x · Invert pitch</span>

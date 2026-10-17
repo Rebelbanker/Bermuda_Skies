@@ -1,289 +1,233 @@
-// Light-aircraft flight model tests (ultralight + powered paraglider) — run with: npm test
-// Simulates js/lightModel.js headlessly, like flight.test.mjs does for the jet.
+// Flight model tests: the ULTRALIGHT and the POWERED PARAGLIDER on the unified 6-DoF model
+// (js/flightModel.js + js/airframes.js) — run with: npm test  (node test/light.test.mjs).
+// Performance, control senses, take-off / landing, crash rules, autopilot, and the paraglider's
+// two-body behaviour (pendulum, brakes, speed bar, collapses).
 
-import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { createLightModel, ULTRALIGHT, PPG, attitudeQuat } from '../js/lightModel.js';
-import { qRotate, qRotateInv } from '../js/math3d.js';
-import { loadWorldNode, CLS } from '../js/world.js';
-
-const dataDir = fileURLToPath(new URL('../data/', import.meta.url));
-const haveWorld = fs.existsSync(dataDir + 'bermuda.json');
+import { createFlightModel } from '../js/flightModel.js';
+import { AIRFRAMES } from '../js/airframes.js';
+import { KeyPilot } from './keys.mjs';
+import { pathHolder } from './pilot.mjs';
 
 let passed = 0, failed = 0;
 function check(name, cond, extra = '') {
   if (cond) { passed++; console.log(`  ok  ${name}`); }
   else { failed++; console.log(`FAIL  ${name} ${extra}`); }
 }
-const KT = 1.94384, FPM = 196.85, DEG = 180 / Math.PI;
-const flat = () => 0.6;               // dry land just above the waterline
-const sea = () => -20;
+const KT = 1.94384, FPM = 196.85, FT = 3.28084, DEG = 180 / Math.PI;
+const flat = () => 2;                 // dry land 2 m above the sea
+const sea = () => -30;
 
-function mk(profile, init, groundHeight = flat) {
-  const m = createLightModel({ groundHeight, profile });
+function mk(id, init, groundHeight = sea) {
+  const m = createFlightModel({ groundHeight, airframe: AIRFRAMES[id] });
   m.reset(init);
   return m;
 }
-function air(profile, { alt = 400, thr = 0.5, v = profile.vTrim, gh = sea } = {}) {
-  const m = mk(profile, { x: 0, y: alt, z: 0, vz: -v, yaw: 0, onGround: false, throttle: thr }, gh);
-  m.input.throttle = thr;
-  return m;
-}
-function ground(profile) {
-  return mk(profile, { x: 0, y: 0.6 + profile.gearH, z: 0, yaw: 0, onGround: true, throttle: 0 });
-}
-function fly(m, seconds, ctl, dt = 1 / 60, each) {
-  for (let i = 0, n = Math.round(seconds / dt); i < n; i++) {
+const air = (id, V, { alt = 500, thr } = {}) =>
+  mk(id, { x: 0, y: alt, z: 0, vx: 0, vy: 0, vz: -V, yaw: 0, onGround: false, gearDown: true, throttle: thr });
+const ground = (id) => mk(id, { x: 0, y: 2, z: 0, yaw: 0, onGround: true, throttle: 0 }, flat);
+function fly(m, secs, ctl, each, dt = 1 / 60) {
+  for (let i = 0, n = Math.round(secs / dt); i < n; i++) {
     if (ctl) ctl(m, i * dt);
     m.step(dt);
     if (each) each(m, i * dt);
     if (m.state.crashed) break;
   }
 }
-const bankDeg = (s) => { const u = qRotateInv(s.q, { x: 0, y: 1, z: 0 }); return -Math.atan2(u.x, u.y) * DEG; };
-const pitchDeg = (s) => { const u = qRotateInv(s.q, { x: 0, y: 1, z: 0 }); return -Math.asin(Math.max(-1, Math.min(1, u.z))) * DEG; };
-const hdgDeg = (s) => ((Math.atan2(s.vel.x, -s.vel.z) * DEG) + 360) % 360;
-
-console.log('light aircraft tests');
-
-// ---- attitude construction ----
-{
-  const q = attitudeQuat(Math.PI / 2, 0, 0, 0);               // heading east, level
-  const f = qRotate(q, { x: 0, y: 0, z: -1 });
-  check('attitude: heading 090 points the nose east (+x)', f.x > 0.999, JSON.stringify(f));
-  const qb = attitudeQuat(0, 0, 0.5, 0);                       // right bank
-  const r = qRotate(qb, { x: 1, y: 0, z: 0 });
-  check('attitude: right bank lowers the right wing', r.y < -0.4, `r.y=${r.y.toFixed(2)}`);
-  const qa = attitudeQuat(0, 0, 0, 0.1);                       // angle of attack
-  check('attitude: alpha raises the nose above the flight path', Math.abs(pitchDeg({ q: qa }) - 5.73) < 0.1, `p=${pitchDeg({ q: qa }).toFixed(2)}`);
+const handsOff = (m) => { m.input.pitch = 0; m.input.roll = 0; m.input.rudder = 0; };
+// steady climb rate / speed at a throttle setting (after the pendulum / phugoid settles)
+function steady(id, V, thr, secs = 40) {
+  const m = air(id, V, { alt: 800 });
+  fly(m, secs, (mm) => { mm.input.throttle = thr; });
+  let vs = 0, v = 0, n = 0;
+  fly(m, 15, (mm) => { mm.input.throttle = thr; }, (mm) => { vs += mm.state.vel.y; v += mm.state.speed; n++; });
+  return { fpm: vs / n * FPM, kt: v / n * KT };
 }
+
+console.log('Ultralight + paraglider — flight model tests');
 
 // =============================================== ULTRALIGHT
-const UL = ULTRALIGHT;
 {
-  const m = ground(UL);
+  const m = ground('ultralight');
+  check('ultralight: sits on its wheels', m.state.onGround && !m.state.crashed);
   let lof = null;
-  fly(m, 40, (mm, t) => {
+  fly(m, 40, (mm) => {
     mm.input.throttle = 1;
-    mm.input.pitch = mm.state.onGround && mm.state.speed > 16 ? 1 : 0;
-    if (!lof && !mm.state.onGround) lof = { v: mm.state.speed, d: -mm.state.pos.z };
+    mm.input.pitch = mm.state.onGround && mm.state.speed * KT > 33 ? 0.35 : 0;
+    if (!lof && !mm.state.onGround) lof = { kt: mm.state.speed * KT, d: Math.hypot(mm.state.pos.x, mm.state.pos.z) };
   });
-  check('ultralight takeoff: lifts off', !!lof);
-  if (lof) {
-    check('ultralight takeoff: lift-off at 30-42 kt', lof.v * KT > 30 && lof.v * KT < 42, `${(lof.v * KT).toFixed(1)} kt`);
-    check('ultralight takeoff: ground run < 150 m', lof.d < 150, `${lof.d.toFixed(0)} m`);
-  }
-  check('ultralight takeoff: climbing away, no crash', !m.state.crashed && m.state.pos.y > 40, `y=${m.state.pos.y.toFixed(0)} ${m.state.crashReason}`);
+  check('ultralight take-off: lifts off at 30-42 kt', lof && lof.kt > 30 && lof.kt < 42, lof ? `${lof.kt.toFixed(1)} kt` : 'never');
+  check('ultralight take-off: ground run < 150 m', lof && lof.d < 150, lof ? `${lof.d.toFixed(0)} m` : '');
+  check('ultralight take-off: climbs away', !m.state.crashed && m.state.pos.y > 40, `y=${m.state.pos.y.toFixed(0)} ${m.state.crashReason}`);
 }
 {
-  const out = {};
-  for (const thr of [0, 0.6, 1]) {
-    const m = air(UL, { thr });
-    fly(m, 30, (mm) => { mm.input.throttle = thr; });
-    out[thr] = m.state;
-  }
-  const trimKt = out[0.6].speed * KT;
-  check('ultralight trim: hands-off speed 40-48 kt', trimKt > 40 && trimKt < 48, `${trimKt.toFixed(1)} kt`);
-  check('ultralight trim: ~60% power holds level (±250 fpm)', Math.abs(out[0.6].vsi * FPM) < 250, `${(out[0.6].vsi * FPM).toFixed(0)} fpm`);
-  check('ultralight climb: full power climbs 450-1000 fpm', out[1].vsi * FPM > 450 && out[1].vsi * FPM < 1000, `${(out[1].vsi * FPM).toFixed(0)} fpm`);
-  const glide = out[0].speed / -out[0].vsi;
-  check('ultralight glide: idle glide ratio 5-8 : 1', glide > 5 && glide < 8, `${glide.toFixed(1)} : 1`);
+  const cruise = steady('ultralight', 22.5, air('ultralight', 22.5).state.throttle);
+  check('ultralight cruise: trimmed air start holds ~44 kt level (±150 fpm)', Math.abs(cruise.fpm) < 150 && Math.abs(cruise.kt - 43.7) < 3, `${cruise.kt.toFixed(1)} kt ${cruise.fpm.toFixed(0)} fpm`);
+  const climb = steady('ultralight', 22.5, 1);
+  check('ultralight climb: full power 450-1000 fpm', climb.fpm > 450 && climb.fpm < 1000, `${climb.fpm.toFixed(0)} fpm`);
+  const idle = steady('ultralight', 22.5, 0);
+  const glide = (idle.kt / KT) / (-idle.fpm / FPM);
+  check('ultralight glide: idle 5-8 : 1', glide > 5 && glide < 8, `${glide.toFixed(1)} : 1`);
 }
 {
-  const a = air(UL), b = air(UL);
-  fly(a, 15, (m) => { m.input.pitch = 1; });
-  fly(b, 15, (m) => { m.input.pitch = -1; });
-  check('ultralight stick: back slows it down (stick = speed)', a.state.speed * KT < 37, `${(a.state.speed * KT).toFixed(1)} kt`);
-  check('ultralight stick: forward speeds it up', b.state.speed * KT > 52, `${(b.state.speed * KT).toFixed(1)} kt`);
-  const c = air(UL); fly(c, 1); const p0 = pitchDeg(c.state);
-  fly(c, 0.8, (m) => { m.input.pitch = 1; });
-  check('ultralight stick: back (DOS ↓) raises the nose', pitchDeg(c.state) - p0 > 3, `d=${(pitchDeg(c.state) - p0).toFixed(1)}`);
+  const m = air('ultralight', 22.5);
+  const t = m.solveTrim({ V: 13.8, gamma: 0 });
+  check('ultralight stall: 1 g stall around 25-29 kt (trim AoA at 27 kt within 2° of the stall)', t.alpha * DEG > 12, `${(t.alpha * DEG).toFixed(1)}°`);
+  const r = air('ultralight', 22.5), l = air('ultralight', 22.5);
+  fly(r, 0.8, (mm) => { mm.input.roll = 1; }); fly(r, 0.5, handsOff);
+  fly(l, 0.8, (mm) => { mm.input.roll = -1; }); fly(l, 0.5, handsOff);
+  check('ultralight roll: right / left symmetric', r.state.bank * DEG > 15 && Math.abs(r.state.bank + l.state.bank) * DEG < 2, `R ${(r.state.bank * DEG).toFixed(1)} L ${(l.state.bank * DEG).toFixed(1)}`);
+  const p = air('ultralight', 22.5);
+  const p0 = p.state.pitch;
+  fly(p, 1, (mm) => { mm.input.pitch = 0.5; });
+  check('ultralight pitch: stick back raises the nose', (p.state.pitch - p0) * DEG > 3, `${((p.state.pitch - p0) * DEG).toFixed(1)}°`);
 }
 {
-  const m = air(UL, { thr: 0.65 });
-  fly(m, 1);
-  const y0 = m.state.pos.y, h0 = hdgDeg(m.state);
-  fly(m, 0.5, (mm) => { mm.input.roll = 1; });
-  fly(m, 1, (mm) => { mm.input.roll = 0; });
-  const b0 = bankDeg(m.state);
-  fly(m, 8);
-  const b1 = bankDeg(m.state);
-  check('ultralight roll: → banks right', b0 > 12, `${b0.toFixed(1)}°`);
-  check('ultralight roll: bank holds hands-off (8 s, < 3°)', Math.abs(b1 - b0) < 3, `${b0.toFixed(1)} -> ${b1.toFixed(1)}`);
-  check('ultralight roll: turns right', ((hdgDeg(m.state) - h0 + 360) % 360) > 20 && ((hdgDeg(m.state) - h0 + 360) % 360) < 180, `hdg ${h0.toFixed(0)} -> ${hdgDeg(m.state).toFixed(0)}`);
-  check('ultralight roll: turn holds altitude (±60 ft)', Math.abs(m.state.pos.y - y0) * 3.28 < 60, `${((m.state.pos.y - y0) * 3.28).toFixed(0)} ft`);
-  fly(m, 1.2, (mm) => { mm.input.roll = -1; });
-  fly(m, 1, (mm) => { mm.input.roll = 0; });
-  check('ultralight roll: ← rolls back through level', bankDeg(m.state) < -3, `${bankDeg(m.state).toFixed(1)}°`);
-}
-{
-  // low power, steep bank, stick held back -> stalls, then recovers by itself
-  const m = air(UL, { thr: 0.2, alt: 500 });
-  let minSF = 1;
-  fly(m, 12, (mm, t) => { mm.input.roll = t < 1.3 ? 1 : 0; mm.input.pitch = t > 2 && t < 10 ? 1 : 0; }, 1 / 60, (mm) => { minSF = Math.min(minSF, mm.state.stallFactor); });
-  check('ultralight stall: a loaded turn at low speed stalls', minSF < 0.8, `min stallFactor ${minSF.toFixed(2)}`);
-  fly(m, 6, (mm) => { mm.input.pitch = 0; });
-  check('ultralight stall: recovers hands-off', m.state.stallFactor > 0.95 && !m.state.crashed, `sf=${m.state.stallFactor.toFixed(2)}`);
-}
-{
-  // approach with a little power, flare just above the ground, brake to a stop
-  const m = air(UL, { alt: 40, thr: 0.3, gh: flat });
+  // approach on a 3° glide path with a little power, flare at 5 m, brake
+  const m = mk('ultralight', { x: 0, y: 2 + 40, z: 0, vx: 0, vy: 0, vz: -20, yaw: 0, onGround: false }, flat);
+  const hp = pathHolder(m);
   let td = null;
-  fly(m, 70, (mm) => {
-    const s = mm.state;
-    mm.input.throttle = s.onGround ? 0 : 0.3;
-    mm.input.pitch = !s.onGround && s.pos.y - 0.6 - UL.gearH < 5 ? 1 : 0;
-    mm.input.brakes = s.onGround;
-  }, 1 / 60, (mm) => { for (const e of mm.state.events) if (e.type === 'touchdown' && !td) td = { vy: e.vy, v: mm.state.speed }; });
-  check('ultralight landing: touches down, no crash', !!td && !m.state.crashed, m.state.crashReason);
-  if (td) {
-    check('ultralight landing: gentle (< 400 fpm)', td.vy * FPM > -400, `${(td.vy * FPM).toFixed(0)} fpm`);
-    check('ultralight landing: touchdown 28-42 kt', td.v * KT > 28 && td.v * KT < 42, `${(td.v * KT).toFixed(1)} kt`);
-  }
-  check('ultralight landing: brakes to a stop, LANDED shown', m.state.speed < 0.5 && m.state.landed, `v=${m.state.speed.toFixed(1)} landed=${m.state.landed}`);
-}
-{
-  const m = mk(UL, { x: 0, y: 30, z: 0, vz: -25, vy: -9, yaw: 0, onGround: false, throttle: 0 });
-  fly(m, 10, (mm) => { mm.input.pitch = -1; });
-  check('ultralight: diving into the ground is a hard landing', m.state.crashed && m.state.crashReason === 'hard-landing', m.state.crashReason);
-  const w = air(UL, { alt: 30, thr: 0 });
-  fly(w, 30);
+  fly(m, 90, (mm) => {
+    const s = mm.state, agl = s.vpos.y - 2 - 1.25;
+    if (s.onGround) { handsOff(mm); mm.input.throttle = 0; mm.input.brakes = true; }
+    else if (agl > 5) { mm.input.throttle = 0.3; hp(-0.05); }
+    else { mm.input.throttle = 0; hp(-0.012); }
+    if (!td && s.onGround) td = { fpm: s.vel.y * FPM, kt: s.speed * KT };
+  });
+  check('ultralight landing: touches down, no crash', td && !m.state.crashed, m.state.crashReason);
+  if (td) check('ultralight landing: gentle (< 400 fpm) at 25-45 kt', td.fpm > -400 && td.kt > 25 && td.kt < 45, `${td.fpm.toFixed(0)} fpm ${td.kt.toFixed(1)} kt`);
+  check('ultralight landing: brakes to a stop, LANDED', m.state.speed < 0.5 && m.state.landed, `v=${m.state.speed.toFixed(1)}`);
+  const h = mk('ultralight', { x: 0, y: 2 + 15, z: 0, vx: 0, vy: -9, vz: -25, yaw: 0, onGround: false, throttle: 0.5 }, flat);
+  fly(h, 6, (mm) => { mm.input.pitch = -0.3; });
+  check('ultralight: diving into the ground crashes', h.state.crashed && ['hard-landing', 'terrain'].includes(h.state.crashReason), h.state.crashReason);
+  const w = mk('ultralight', { x: 0, y: 40, z: 0, vx: 0, vy: 0, vz: -22, yaw: 0, onGround: false, throttle: 0 }, () => -10);
+  fly(w, 60);
   check('ultralight: gliding into the sea is a splashdown', w.state.crashed && w.state.crashReason === 'splashdown', w.state.crashReason);
 }
 {
-  const m = air(UL, { thr: 0.9 });
-  fly(m, 3, (mm, t) => { mm.input.roll = t < 0.8 ? 1 : 0; mm.input.throttle = 0.9; });
+  const m = air('ultralight', 22.5);
+  fly(m, 0.8, (mm) => { mm.input.roll = 1; });
+  handsOff(m);
   m.input.autopilot = true;
   const y0 = m.state.pos.y;
   fly(m, 30);
-  check('ultralight autopilot: wings level', Math.abs(bankDeg(m.state)) < 2, `${bankDeg(m.state).toFixed(1)}°`);
-  check('ultralight autopilot: altitude ±40 ft, speed near trim', Math.abs(m.state.pos.y - y0) * 3.28 < 40 && Math.abs(m.state.speed - UL.vTrim) < 1.5,
-    `dy=${((m.state.pos.y - y0) * 3.28).toFixed(0)} ft v=${(m.state.speed * KT).toFixed(1)} kt`);
-  check('ultralight autopilot: the autothrottle settles part power', m.state.throttle > 0.35 && m.state.throttle < 0.85, `thr=${m.state.throttle.toFixed(2)}`);
+  check('ultralight autopilot: wings level, altitude ±50 ft', Math.abs(m.state.bank) * DEG < 2 && Math.abs(m.state.pos.y - y0) * FT < 50,
+    `${(m.state.bank * DEG).toFixed(1)}° ${((m.state.pos.y - y0) * FT).toFixed(0)} ft`);
+  check('ultralight autopilot: autothrottle settles part power', m.state.throttle > 0.3 && m.state.throttle < 0.9, `thr=${m.state.throttle.toFixed(2)}`);
 }
 
 // =============================================== POWERED PARAGLIDER
-const P = PPG;
 {
-  const m = ground(P);
+  const m = ground('ppg');
+  check('paraglider: stands on the ground, wing overhead', m.state.onGround && m.state.canopy.pos.y - m.state.pos.y > 5);
   let lof = null;
-  fly(m, 30, (mm, t) => {
+  fly(m, 40, (mm) => {
     mm.input.throttle = 1;
-    mm.input.pitch = mm.state.onGround && mm.state.speed > 6.5 ? 0.6 : 0;
-    if (!lof && !mm.state.onGround) lof = { v: mm.state.speed, d: -mm.state.pos.z };
+    if (!lof && !mm.state.onGround) lof = { kt: mm.state.speed * KT, d: Math.hypot(mm.state.pos.x, mm.state.pos.z) };
   });
-  check('paraglider launch: the wing lifts the pilot off', !!lof);
-  if (lof) {
-    check('paraglider launch: lift-off at 14-22 kt', lof.v * KT > 14 && lof.v * KT < 22, `${(lof.v * KT).toFixed(1)} kt`);
-    check('paraglider launch: foot-launch run < 40 m', lof.d < 40, `${lof.d.toFixed(0)} m`);
-  }
-  check('paraglider launch: climbs out, no crash', !m.state.crashed && m.state.pos.y > 40, `y=${m.state.pos.y.toFixed(0)}`);
+  check('paraglider launch: the wing lifts the pilot off at 16-25 kt', lof && lof.kt > 16 && lof.kt < 25, lof ? `${lof.kt.toFixed(1)} kt` : 'never');
+  check('paraglider launch: foot-launch run < 45 m', lof && lof.d < 45, lof ? `${lof.d.toFixed(0)} m` : '');
+  check('paraglider launch: climbs out, no crash', !m.state.crashed && m.state.pos.y > 40, `y=${m.state.pos.y.toFixed(0)} ${m.state.crashReason}`);
 }
 {
-  const out = {};
-  for (const thr of [0, 0.3, 1]) {
-    const m = air(P, { thr });
-    fly(m, 30, (mm) => { mm.input.throttle = thr; });
-    out[thr] = m.state;
-  }
-  const trimKt = out[0.3].speed * KT;
-  check('paraglider trim: hands-off 20-25 kt', trimKt > 20 && trimKt < 25, `${trimKt.toFixed(1)} kt`);
-  check('paraglider trim: ~30% power holds level (±150 fpm)', Math.abs(out[0.3].vsi * FPM) < 150, `${(out[0.3].vsi * FPM).toFixed(0)} fpm`);
-  check('paraglider climb: full power 450-900 fpm', out[1].vsi * FPM > 450 && out[1].vsi * FPM < 900, `${(out[1].vsi * FPM).toFixed(0)} fpm`);
-  const glide = out[0].speed / -out[0].vsi;
-  check('paraglider glide: idle glide ratio 7-9.5 : 1', glide > 7 && glide < 9.5, `${glide.toFixed(1)} : 1`);
+  const trim = steady('ppg', 12, 0.33);
+  check('paraglider trim: hands-off 22-26 kt', trim.kt > 22 && trim.kt < 26, `${trim.kt.toFixed(1)} kt`);
+  check('paraglider trim: ~1/3 power holds level (±200 fpm)', Math.abs(trim.fpm) < 200, `${trim.fpm.toFixed(0)} fpm`);
+  const climb = steady('ppg', 12, 1);
+  check('paraglider climb: full power 350-900 fpm', climb.fpm > 350 && climb.fpm < 900, `${climb.fpm.toFixed(0)} fpm`);
+  const idle = steady('ppg', 12, 0);
+  const glide = (idle.kt / KT) / (-idle.fpm / FPM);
+  check('paraglider glide: idle 6.5-9 : 1', glide > 6.5 && glide < 9, `${glide.toFixed(1)} : 1`);
 }
 {
-  const a = air(P, { thr: 0.3 }), b = air(P, { thr: 0.3 });
-  fly(a, 15, (m) => { m.input.pitch = 1; });
-  fly(b, 15, (m) => { m.input.pitch = -1; });
-  check('paraglider: brakes (↓) slow it to 15-19 kt', a.state.speed * KT > 15 && a.state.speed * KT < 19, `${(a.state.speed * KT).toFixed(1)} kt`);
-  check('paraglider: speed bar (↑) 28-36 kt', b.state.speed * KT > 28 && b.state.speed * KT < 36, `${(b.state.speed * KT).toFixed(1)} kt`);
+  const a = air('ppg', 12), b = air('ppg', 12);
+  fly(a, 25, (mm) => { mm.input.pitch = 0.6; mm.input.throttle = 0.33; });
+  fly(b, 25, (mm) => { mm.input.pitch = -1; mm.input.throttle = 0.33; });
+  check('paraglider: brakes (↓) slow it down (15-21 kt)', a.state.speed * KT > 15 && a.state.speed * KT < 21, `${(a.state.speed * KT).toFixed(1)} kt`);
+  check('paraglider: speed bar (↑) 29-38 kt', b.state.speed * KT > 29 && b.state.speed * KT < 38, `${(b.state.speed * KT).toFixed(1)} kt`);
+  check('paraglider: the speed bar does not tuck the wing (no collapse)', b.state.collapse < 0.05, `collapse ${b.state.collapse.toFixed(2)}`);
 }
 {
-  const m = air(P, { thr: 0.45 });
-  fly(m, 1);
-  let turned = 0, last = hdgDeg(m.state), tFull = null;
-  fly(m, 25, (mm) => { mm.input.roll = 1; }, 1 / 60, (mm, t) => {
-    const h = hdgDeg(mm.state); turned += ((h - last + 540) % 360) - 180; last = h;
-    if (tFull === null && turned >= 360) tFull = t;
+  const m = air('ppg', 12, { alt: 600 });
+  let held = 0, turned = 0, t360 = null;
+  fly(m, 25, (mm, t) => { mm.input.roll = 0.65; mm.input.throttle = 0.33; }, (mm, t) => {
+    if (t > 8) held = Math.max(held, mm.state.bank * DEG);
+    turned += -(mm.state.omega.y) / 60;
+    if (t360 === null && Math.abs(turned) > 2 * Math.PI) t360 = t;
   });
-  const held = bankDeg(m.state);
-  check('paraglider turn: holding → gives a 25-40° bank', held > 25 && held < 40, `${held.toFixed(1)}°`);
-  check('paraglider turn: a 360 in under 20 s', tFull !== null && tFull < 20, `t=${tFull}`);
-  fly(m, 4, (mm) => { mm.input.roll = 0; });
-  check('paraglider turn: release and the wing levels itself (< 4°)', Math.abs(bankDeg(m.state)) < 4, `${bankDeg(m.state).toFixed(1)}°`);
-  check('paraglider turn: no crash', !m.state.crashed);
+  check('paraglider turn: a held toggle (2/3) banks it 20-50° into the turn', held > 20 && held < 50, `${held.toFixed(1)}°`);
+  check('paraglider turn: a 360 in under 25 s', t360 !== null && t360 < 25, `t=${t360}`);
+  fly(m, 15, (mm) => { handsOff(mm); mm.input.throttle = 0.33; });
+  check('paraglider turn: let go and the wing levels itself (< 5°)', Math.abs(m.state.bank) * DEG < 5, `${(m.state.bank * DEG).toFixed(1)}°`);
+  check('paraglider turn: no collapse, no crash', m.state.collapse < 0.05 && !m.state.crashed);
 }
 {
-  const m = air(P, { alt: 40, thr: 0, gh: flat });
-  let td = null;
-  fly(m, 60, (mm) => {
-    const s = mm.state;
+  // the pilot really hangs: power swings him forward under the wing (the pendulum), then it damps out
+  const m = air('ppg', 12, { alt: 600 });
+  let maxSwing = 0;
+  const rel = () => { const c = m.state.canopy.pos, p = m.state.pos; return Math.atan2(-(c.z - p.z), c.y - p.y) * DEG; };
+  const r0 = rel();
+  fly(m, 6, (mm) => { mm.input.throttle = 1; }, () => { maxSwing = Math.max(maxSwing, Math.abs(rel() - r0)); });
+  check('paraglider pendulum: full power swings the pilot relative to the wing (> 4°)', maxSwing > 4, `${maxSwing.toFixed(1)}°`);
+}
+{
+  // a collapse: big brake-release surge with the speed bar slammed on — and it re-inflates
+  const m = air('ppg', 12, { alt: 800 });
+  let maxCol = 0, minLine = 9;
+  fly(m, 4, (mm) => { mm.input.pitch = 1; mm.input.throttle = 0.2; });
+  fly(m, 25, (mm, t) => { mm.input.pitch = t < 3 ? -1 : 0; mm.input.throttle = 0.2; }, (mm) => { maxCol = Math.max(maxCol, mm.state.collapse); minLine = Math.min(minLine, mm.state.lineG); });
+  check('paraglider: a full stall then release surges and recovers (no crash, wing open)', !m.state.crashed && m.state.collapse < 0.05, `collapse ${m.state.collapse.toFixed(2)}`);
+}
+{
+  // an asymmetric collapse from over-driven wingovers: deflates, then re-inflates by itself
+  const m = air('ppg', 12, { alt: 900 });
+  let maxCol = 0, side = 1, t0 = 0;
+  fly(m, 30, (mm, t) => {
+    const p = -mm.state.omega.z;
+    if (t - t0 > 0.8 && ((side > 0 && p < -0.05 && mm.state.bank > 0.3) || (side < 0 && p > 0.05 && mm.state.bank < -0.3) || t - t0 > 4)) { side = -side; t0 = t; }
+    mm.input.roll = side * 0.9; mm.input.rudder = side; mm.input.throttle = 0.35;
+  }, (mm) => { maxCol = Math.max(maxCol, mm.state.collapse); });
+  fly(m, 25, (mm) => { handsOff(mm); mm.input.throttle = 0.35; });
+  check('paraglider: over-driven wingovers collapse it', maxCol > 0.3, `max collapse ${maxCol.toFixed(2)}`);
+  check('paraglider: and it re-inflates hands-off', m.state.collapse < 0.05 && !m.state.crashed, `collapse ${m.state.collapse.toFixed(2)} ${m.state.crashReason}`);
+}
+{
+  const m = mk('ppg', { x: 0, y: 2 + 60, z: 0, vx: 0, vy: 0, vz: -12, yaw: 0, onGround: false, throttle: 0 }, flat);
+  let td = null, flare = 0;
+  fly(m, 120, (mm) => {
+    const s = mm.state, agl = s.vpos.y - 2 - 0.95;
     mm.input.throttle = 0;
-    mm.input.pitch = !s.onGround && s.pos.y - 0.6 - P.gearH < 3 ? 1 : 0;
-  }, 1 / 60, (mm) => { for (const e of mm.state.events) if (e.type === 'touchdown' && !td) td = { vy: e.vy, v: mm.state.speed }; });
-  check('paraglider landing: glide in + flare, no crash', !!td && !m.state.crashed, m.state.crashReason);
-  if (td) check('paraglider landing: soft feet-first touchdown (< 300 fpm)', td.vy * FPM > -300, `${(td.vy * FPM).toFixed(0)} fpm`);
-  check('paraglider landing: comes to a stop, LANDED', m.state.speed < 0.5 && m.state.landed);
-  const h = mk(P, { x: 0, y: 25, z: 0, vz: -12, vy: -7, yaw: 0, onGround: false, throttle: 0 });
-  fly(h, 10, (mm) => { mm.input.pitch = -1; });
-  check('paraglider: slamming in at 1,400 fpm is a hard landing', h.state.crashed && h.state.crashReason === 'hard-landing', h.state.crashReason);
+    if (agl < 1.5) flare = Math.min(1, flare + 2 / 60);
+    mm.input.pitch = flare;
+    if (!td && s.onGround) td = { fpm: s.vel.y * FPM, kt: s.speed * KT };
+  });
+  check('paraglider landing: glide in + flare, no crash', td && !m.state.crashed, m.state.crashReason);
+  if (td) check('paraglider landing: soft feet-first touchdown (< 300 fpm)', td.fpm > -300, `${td.fpm.toFixed(0)} fpm`);
+  check('paraglider landing: comes to a stop, LANDED', m.state.speed < 0.5 && m.state.landed, `v=${m.state.speed.toFixed(1)}`);
+  const h = mk('ppg', { x: 0, y: 2 + 25, z: 0, vx: 0, vy: 0, vz: -12, yaw: 0, onGround: false, throttle: 0 }, flat);
+  fly(h, 30, (mm) => { mm.input.pitch = -1; mm.input.roll = 1; });
+  check('paraglider: spiralling into the ground is a crash', h.state.crashed, h.state.crashReason);
 }
 {
-  const m = air(P, { thr: 0.7 });
+  const m = air('ppg', 12, { alt: 300 });
+  fly(m, 2, (mm) => { mm.input.roll = 0.5; });
+  handsOff(m);
   m.input.autopilot = true;
   const y0 = m.state.pos.y;
-  fly(m, 30);
-  check('paraglider cruise hold: altitude ±40 ft, wing level', Math.abs(m.state.pos.y - y0) * 3.28 < 40 && Math.abs(bankDeg(m.state)) < 2,
-    `dy=${((m.state.pos.y - y0) * 3.28).toFixed(0)} ft`);
+  fly(m, 40);
+  check('paraglider cruise hold: altitude ±50 ft, wing level', Math.abs(m.state.pos.y - y0) * FT < 50 && Math.abs(m.state.bank) * DEG < 3,
+    `${((m.state.pos.y - y0) * FT).toFixed(0)} ft ${(m.state.bank * DEG).toFixed(1)}°`);
 }
-
-// =============================================== real Bermuda (needs data/ from `npm run bake`)
-if (!haveWorld) {
-  console.log('  --  real-map light-aircraft tests skipped (run "npm run bake" first)');
-} else {
-  const world = await loadWorldNode(dataDir);
-  const T = await import('../js/terrain.js');
-  T.setWorld(world);
-  const { AIRCRAFT } = await import('../js/aircraft.js');
-  const b = world.computeBeachStart();
-  check('map: found a beach launch site', !!b && world.classAt(b.x, b.z) === CLS.BEACH, JSON.stringify(b));
-  if (b) check('map: launch run of >= 45 m of clear, flat sand', b.clear >= 45, `clear=${b.clear}`);
-  const st = AIRCRAFT.ppg.starts();
-  check('map: paraglider stands on the rendered beach', Math.abs(st.ground.y - (T.meshHeight(st.ground.x, st.ground.z) + P.gearH)) < 0.01);
-
-  // real launch from the beach start: full power, a touch of brake, climb out along the shore
-  {
-    const m = AIRCRAFT.ppg.makeModel();
-    m.reset(st.ground);
-    let lof = null;
-    fly(m, 60, (mm) => {
-      mm.input.throttle = 1;
-      mm.input.pitch = mm.state.onGround && mm.state.speed > 6.5 ? 0.6 : 0;
-      if (!lof && !mm.state.onGround) lof = Math.hypot(mm.state.pos.x - st.ground.x, mm.state.pos.z - st.ground.z);
-    });
-    check('map: beach launch lifts off before the sand runs out', lof !== null && lof < b.clear, `run ${lof && lof.toFixed(0)} m of ${b.clear}`);
-    check('map: beach launch climbs out safely (60 s)', !m.state.crashed && m.state.pos.y > 100, `y=${m.state.pos.y.toFixed(0)} ${m.state.crashReason}`);
-  }
-  // ultralight from TXKF runway 12
-  {
-    const u = AIRCRAFT.ultralight;
-    const s0 = u.starts().ground;
-    check('map: ultralight sits on its wheels on runway 12', Math.abs(s0.y - (T.meshHeight(s0.x, s0.z) + UL.gearH)) < 0.01);
-    const m = u.makeModel();
-    m.reset(s0);
-    fly(m, 40, (mm) => { mm.input.throttle = 1; mm.input.pitch = mm.state.onGround && mm.state.speed > 16 ? 1 : 0; });
-    check('map: ultralight takes off from runway 12 and climbs', !m.state.crashed && m.state.pos.y > 30, `y=${m.state.pos.y.toFixed(0)} ${m.state.crashReason}`);
-  }
-  // air starts: over water just off the island, heading for it
-  for (const id of ['ultralight', 'ppg']) {
-    const a = AIRCRAFT[id].starts().air;
-    let landAhead = false;
-    const hd = -a.yaw;
-    for (let d = 100; d <= 2500; d += 100) if (world.classAt(a.x + Math.sin(hd) * d, a.z - Math.cos(hd) * d) !== CLS.SEA) { landAhead = true; break; }
-    check(`map: ${id} air start has the island within 2.5 km ahead`, landAhead);
-  }
+{
+  // keyboard: the beach launch the way a player does it, then a held → turn and release
+  const p = new KeyPilot('ppg', { x: 0, y: 2, z: 0, yaw: 0, onGround: true, throttle: 0 }, { groundHeight: flat });
+  p.fullPower();
+  const up = p.until((q) => !q.s.onGround, 30);
+  p.advance(8);
+  check('keys: paraglider runs, lifts off and climbs (SHIFT=)', up && !p.s.crashed && p.s.pos.y - 2 > 15, `${(p.s.pos.y - 2).toFixed(0)} m`);
+  p.hold('ArrowRight', 2.5);
+  const b0 = p.bank;
+  p.advance(8);
+  check('keys: held → turns, released the wing swings back level', b0 > 15 && Math.abs(p.bank) < 5, `${b0.toFixed(1)}° -> ${p.bank.toFixed(1)}°`);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

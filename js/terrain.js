@@ -132,7 +132,9 @@ export function buildLandTexture(w) {
       if (c === CLS.WOOD) f = 0.78 + 0.34 * n1 + 0.22 * n2;       // mottled canopy
       let rr = base[0] * f, gg = base[1] * f, bb = base[2] * f;
       if (r > 0) {
-        const t = (r / 255) * 0.92;
+        // with the vector road network present the roads are real geometry; the painted pixels only remain as a faint
+        // worn-ground hint (and as the far-distance road lines beyond the 3D road range)
+        const t = (r / 255) * (w.roads ? 0.38 : 0.92);
         rr += (112 - rr) * t; gg += (112 - gg) * t; bb += (114 - bb) * t;
       }
       data[o] = rr; data[o + 1] = gg; data[o + 2] = bb; data[o + 3] = 255;

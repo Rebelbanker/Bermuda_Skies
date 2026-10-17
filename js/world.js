@@ -11,7 +11,8 @@ export class World {
   constructor(meta, layers) {
     this.meta = meta;
     this.cls = layers.cls;
-    this.road = layers.road;
+    this.road = layers.road;                // Uint8 road coverage grid (6 m)
+    this.roads = layers.roads || null;      // Float32 vector road network (optional; see forEachRoad)
     this.hgt = layers.hgt;
     this.bathy = layers.bathy;
     this.buildings = layers.buildings;      // Float32Array x7: cx, cz, w, d, rot, h, type
@@ -36,6 +37,20 @@ export class World {
     return this.road[j * L.w + i];
   }
   isLand(x, z) { return this.classAt(x, z) !== CLS.SEA; }
+
+  // ---- vector roads -----------------------------------------------------------
+  /** Calls fn(kind, width, flags, pts) per road way; pts is a Float32Array view [x0, z0, x1, z1, …]. */
+  forEachRoad(fn) {
+    const a = this.roads;
+    if (!a) return 0;
+    let o = 0, n = 0;
+    while (o < a.length) {
+      const np = a[o], kind = a[o + 1], width = a[o + 2], flags = a[o + 3];
+      fn(kind, width, flags, a.subarray(o + 4, o + 4 + np * 2));
+      o += 4 + np * 2; n++;
+    }
+    return n;
+  }
 
   // ---- elevation -------------------------------------------------------------
   landHeight(x, z) {
@@ -155,10 +170,11 @@ export class World {
 
 // ------------------------------------------------------------------ loading
 const FILES = ['cls', 'road', 'hgt', 'bathy', 'buildings'];
+const OPTIONAL = ['roads'];            // older data/ folders without the vector road layer still load (roads then stay painted)
 
 function typed(name, ab) {
   if (name === 'hgt') return new Int16Array(ab);
-  if (name === 'buildings') return new Float32Array(ab);
+  if (name === 'buildings' || name === 'roads') return new Float32Array(ab);
   return new Uint8Array(ab);
 }
 
@@ -173,6 +189,12 @@ export async function loadWorldBrowser(base = './data/') {
     const ab = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
     layers[name] = typed(name, ab);
   }));
+  for (const name of OPTIONAL) {
+    try {
+      const r = await fetch(`${base}${name}.bin.gz`);
+      if (r.ok) layers[name] = typed(name, await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    } catch { /* optional layer missing */ }
+  }
   return new World(meta, layers);
 }
 
@@ -185,6 +207,12 @@ export async function loadWorldNode(dir) {
   for (const name of FILES) {
     const buf = zlib.gunzipSync(await fs.readFile(path.join(dir, `${name}.bin.gz`)));
     layers[name] = typed(name, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+  }
+  for (const name of OPTIONAL) {
+    try {
+      const buf = zlib.gunzipSync(await fs.readFile(path.join(dir, `${name}.bin.gz`)));
+      layers[name] = typed(name, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+    } catch { /* optional layer missing */ }
   }
   return new World(meta, layers);
 }

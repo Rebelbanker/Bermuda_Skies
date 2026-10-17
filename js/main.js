@@ -1,9 +1,11 @@
 // Bermuda Skies — main game loop.
 //
-// Three aircraft (js/aircraft.js): the Alpha Jet (6-DoF jet model, flightModel.js), an ultralight
-// and a powered paraglider (light-aircraft model, lightModel.js). Each aircraft's model + 3D visual
-// is built the first time it is picked on the menu; everything aircraft-specific (start positions,
-// camera, HUD scales, hints, sound, crash text) comes from its registry entry.
+// Three aircraft (js/aircraft.js) — the Alpha Jet, an ultralight and a powered paraglider — all
+// flown by one 6-DoF flight model (js/flightModel.js) with their own airframes (js/airframes.js).
+// The keyboard drives a "keyboard joystick" (js/controls.js) that moves smoothly and springs back;
+// trim, ASSIST and the autopilot are separate keys. Each aircraft's model + 3D visual is built the
+// first time it is picked on the menu; everything aircraft-specific (start positions, camera, HUD
+// scales, hints, sound, crash text) comes from its registry entry.
 
 import * as THREE from 'three';
 import { height as terrainHeight, buildTerrainMesh, makeBlobShadow, setWorld } from './terrain.js';
@@ -14,6 +16,7 @@ import { AudioSys } from './audio.js';
 import { Input } from './input.js';
 import { UI } from './ui.js';
 import { AIRCRAFT } from './aircraft.js';
+import { makeSticks, mapKeys } from './controls.js';
 import { qRotate, qRotateInv, clamp } from './math3d.js';
 
 const MAG_VAR_W = 14;   // magnetic variation at Bermuda, degrees west (magnetic = true + 14)
@@ -49,10 +52,11 @@ loadMsg.remove();
 const blobShadow = makeBlobShadow(scene);
 
 // ---------- settings (per-browser convenience) ----------
-const settings = { invertPitch: false, aircraft: 'jet' };
+const settings = { invertPitch: false, aircraft: 'jet', assist: false };
 try {
   const saved = JSON.parse(localStorage.getItem('bermudaSkies.settings') || '{}');
   if (typeof saved.invertPitch === 'boolean') settings.invertPitch = saved.invertPitch;
+  if (typeof saved.assist === 'boolean') settings.assist = saved.assist;
   if (AIRCRAFT[saved.aircraft]) settings.aircraft = saved.aircraft;
 } catch { /* storage unavailable: defaults */ }
 // ?aircraft=ppg in the URL overrides (handy for testing / bookmarks)
@@ -78,6 +82,7 @@ function getCraft(id) {
   const c = {
     id, def, visual,
     model: def.makeModel(),
+    sticks: makeSticks(def.kind),
     starts: def.starts(),
     gaugePanel: new GaugePanel(gaugeCanvas, def.gauges),
   };
@@ -180,8 +185,10 @@ function startGame(mode) {
   model.reset(mode === 'ground' ? craft.starts.ground : craft.starts.air);
   throttleCmd = model.state.throttle;
   model.input.throttle = throttleCmd;
-  model.input.pitch = 0; model.input.roll = 0; model.input.rudder = 0;
+  model.input.pitch = 0; model.input.roll = 0; model.input.rudder = 0; model.input.trim = 0;
+  for (const k of Object.values(craft.sticks)) k.reset();
   model.input.autopilot = false;
+  model.input.assist = settings.assist;
   abCmd = false;
   autopilot = false;
   brakesOn = false;
@@ -236,20 +243,28 @@ function updateBlobShadow(x, y, z, hidden) {
 }
 
 // ---------- controls (classic DOS flight-sim layout) ----------
-function readControls(s2, inp) {
+function readControls(s2, inp, dt) {
   const kind = craft.def.kind;
-  const jet = kind === 'jet';
-  // STICK — arrow keys act like a joystick: ↑ = stick FORWARD = nose DOWN,
-  // ↓ = stick BACK = nose UP (the old W/↑ = climb mapping was the inverted one).
-  // "Invert pitch" in the menu (or I in flight) swaps it for ↑ = climb.
-  // Light aircraft: the stick sets the airspeed (back = slower, nose up; forward = faster);
-  // on the paraglider ↓ is the brakes, ↑ the speed bar and ← / → the brake toggles.
-  let pitch = (input.isDown('ArrowDown') ? 1 : 0) - (input.isDown('ArrowUp') ? 1 : 0);
-  if (settings.invertPitch) pitch = -pitch;
-  const roll = (input.isDown('ArrowRight') ? 1 : 0) - (input.isDown('ArrowLeft') ? 1 : 0);
-  inp.pitch = pitch;
-  inp.roll = roll;
-  inp.rudder = (input.isDown('KeyE') ? 1 : 0) - (input.isDown('KeyQ') ? 1 : 0); // E = right rudder
+  const jet = kind === 'jet', ppg = kind === 'ppg';
+  // STICK — the arrow keys are a keyboard joystick (js/controls.js): holding a key moves the stick
+  // towards full deflection, letting go springs it back to the centre (= the trim). ↑ = stick
+  // FORWARD = nose DOWN, ↓ = stick BACK = nose UP; "Invert pitch" (menu or I) swaps them.
+  // Paraglider: ↓ = both brakes, ↑ = speed bar, ← / → = brake toggles, Q / E = weight shift.
+  // TRIM: [ = nose down, ] = nose up (paraglider: trimmers fast / slow); SHIFT + ↑ / ↓ trims too.
+  const k = mapKeys((code) => input.isDown(code), craft.sticks, dt, { invertPitch: settings.invertPitch });
+  const { pitchDir, rollDir } = k;
+  inp.pitch = k.pitch; inp.roll = k.roll; inp.rudder = k.rudder; inp.trim = k.trim;
+
+  // ASSIST (F): auto-trim, bank hold, turn coordination and stall / g protection (paraglider:
+  // counter-steers when the toggles are released). Off = raw stick and rudder.
+  if (input.pressed('KeyF')) {
+    settings.assist = !settings.assist;
+    saveSettings();
+    flash(settings.assist
+      ? (ppg ? 'ASSIST ON · WING LEVELLER' : 'ASSIST ON · AUTO-TRIM · BANK HOLD · PROTECTION')
+      : 'ASSIST OFF · STICK & RUDDER', 1.6);
+  }
+  inp.assist = settings.assist;
 
   // AUTOPILOT (P): wings level + altitude hold (light aircraft: + auto-throttle);
   // any stick input disconnects it
@@ -259,7 +274,7 @@ function readControls(s2, inp) {
     if (autopilot) { autopilot = false; flash(`${apName} OFF`); }
     else if (!s2.onGround) { autopilot = true; flash(jet ? 'AUTOPILOT ON · ALT HOLD' : `${apName} ON · ALT + SPEED`); }
   }
-  if (autopilot && (pitch !== 0 || roll !== 0)) { autopilot = false; flash(`${apName} OFF`); }
+  if (autopilot && (pitchDir !== 0 || rollDir !== 0)) { autopilot = false; flash(`${apName} OFF`); }
   if (s2.onGround) autopilot = false;
   inp.autopilot = autopilot;
   // the light aircraft's autothrottle moved the lever: pick it up where it left it
@@ -379,18 +394,18 @@ function update(dt) {
     camera.up.copy(WORLD_UP);
     camera.position.set(g.x + Math.cos(a) * R, R * 0.36 + Math.sin(menuT * 0.13) * R * 0.06, g.z + Math.sin(a) * R);
     camera.lookAt(g.x, 60 * R / 2100, g.z);
-    vis.root.position.set(s.pos.x, s.pos.y, s.pos.z);
+    vis.root.position.set(s.vpos.x, s.vpos.y, s.vpos.z);
     vis.root.quaternion.set(s.q.x, s.q.y, s.q.z, s.q.w);
     vis.applyView('chase');
     vis.update(s, dt, t);
-    updateBlobShadow(s.pos.x, s.pos.y, s.pos.z, false);
+    updateBlobShadow(s.vpos.x, s.vpos.y, s.vpos.z, false);
     hud.clear();
   }
 
   if (state === 'fly') {
     // ----- read input
     const s2 = model.state;
-    readControls(s2, model.input);
+    readControls(s2, model.input, dt);
 
     // ----- physics (time compression: the model substeps internally)
     model.step(dt * timeScale);
@@ -410,7 +425,8 @@ function update(dt) {
       audio.crash();
     } else {
       // ----- aircraft visual
-      vis.root.position.set(s2.pos.x, s2.pos.y, s2.pos.z);
+      // the 3D model's origin (the physics works about the centre of gravity)
+      vis.root.position.set(s2.vpos.x, s2.vpos.y, s2.vpos.z);
       vis.root.quaternion.set(s2.q.x, s2.q.y, s2.q.z, s2.q.w);
       const gt = s2.gearDown ? 0 : 1;
       gearAnim += clamp(gt - gearAnim, -dt * 1.4, dt * 1.4);
@@ -420,13 +436,13 @@ function update(dt) {
     }
 
     // ----- blob shadow
-    updateBlobShadow(s2.pos.x, s2.pos.y, s2.pos.z, s2.crashed);
+    updateBlobShadow(s2.vpos.x, s2.vpos.y, s2.vpos.z, s2.crashed);
 
     // ----- camera
     qToWorld(s2.q, { x: 0, y: 0, z: -1 }, tmpF);
     qToWorld(s2.q, { x: 0, y: 1, z: 0 }, tmpU);
     qToWorld(s2.q, { x: 1, y: 0, z: 0 }, tmpR);
-    tmpPos.set(s2.pos.x, s2.pos.y, s2.pos.z);
+    tmpPos.set(s2.vpos.x, s2.vpos.y, s2.vpos.z);
 
     const inCockpit = view === 'cockpit' || view === 'hud';
     vis.applyView(view);
@@ -504,11 +520,10 @@ function update(dt) {
     const velB = qRotateInv(s2.q, s2.vel);
     const speedKt = s2.speed * 1.94384;
     const altFt = s2.pos.y * 3.28084;
-    const gH = def.groundHeight(s2.pos.x, s2.pos.z);
-    const gearH = def.profile ? def.profile.gearH : 1.6;
-    const aglFt = (s2.pos.y - gearH * (def.kind === 'jet' ? 0 : 1) - Math.max(gH, 0)) * 3.28084;
+    const gH = def.groundHeight(s2.vpos.x, s2.vpos.z);
+    const aglFt = (s2.vpos.y - def.gearH - Math.max(gH, 0)) * 3.28084;
     const vsiFpm = s2.vsi * 196.85;
-    const overWater = gH < 0.3 && s2.pos.y < (def.kind === 'jet' ? 400 : 150);
+    const overWater = gH < 0.3 && s2.vpos.y < (def.kind === 'jet' ? 400 : 150);
     // ground-proximity: < ~7 s to impact, or very low and sinking, gear up
     let pullUp;
     if (def.kind === 'jet') {
@@ -527,14 +542,16 @@ function update(dt) {
     hud.draw({
       view, speedKt, altFt, aglFt, heading, pitchDeg, rollDeg, vsiFpm,
       throttle: s2.throttle, throttleCmd, gearDown: s2.gearDown, onGround: s2.onGround,
-      stalled: s2.stallFactor < 0.8, overWater, landed: s2.landed, pullUp,
+      stalled: s2.stallFactor < 0.8 && !s2.onGround, spinning: s2.spinning, overG: s2.overG,
+      overWater, landed: s2.landed, pullUp,
       hint, brakeOn: s2.brakes, airbrake: s2.airbrake, mach: s2.mach, ab: s2.ab,
       gLoad: s2.gLoad, aoaDeg: s2.aoa * 180 / Math.PI,
       velR: velB.x, velU: velB.y, velF: -velB.z,
       fov: camera.fov, autopilot, timeScale, brightness: hudBright, declutter,
       flash: flashT > 0 ? flashText : '',
       hudCfg: { ...def.hud, apLabel: def.kind === 'jet' ? 'AP ALT' : (def.kind === 'ppg' ? 'CRUISE HOLD' : 'AP ALT+SPD') },
-      targetKt: s2.targetSpeed != null ? s2.targetSpeed * 1.94384 : null,
+      trim: s2.trim, assist: s2.assist && !autopilot,
+      wing: def.kind === 'ppg' ? { brakeL: s2.brakeL, brakeR: s2.brakeR, bar: s2.speedBar, collapse: s2.collapse, collapseL: s2.collapseL, collapseR: s2.collapseR, lineG: s2.lineG } : null,
       label: def.label,
     }, dt);
 

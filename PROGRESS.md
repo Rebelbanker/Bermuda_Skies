@@ -331,3 +331,172 @@ User request: "add more aircraft: powered paraglider for sightseeing, and ultral
 ### Ideas for next time
 - Wind (sea breeze) + thermals / ridge lift along the south-shore cliffs (big for the paraglider).
 - More launch sites (other beaches, a field), floats for the ultralight (water landings), a passenger seat view.
+
+## Session 9 (2026-10-16) — roads as real 3D scenery (Claude)
+User request: "Can you model the roads as proper scenery objects instead of just being grey lines on the ground."
+(Project instruction added the same day: add to PROGRESS.md as I go — this entry is updated at each step.)
+
+### Starting point
+- Roads were rasterised into a 6 m `road` grid and blended into the land texture as grey pixels; no geometry.
+- The Mac folder had moved on (two new aircraft, session 8), so the workspace was re-synced from the Mac first (every
+  file compared by checksum) and the new work was built on top of it.
+
+### Step 1 — vector road data (tools/bake-lib.mjs, tools/bake.mjs, js/world.js)
+- `parseRoads` now keeps class (`ROAD_KIND`: 0 primary … 4 residential, 5 service, 6 track/unpaved), width, and flags
+  (bit0 bridge, bit1 one-way, bit2 unpaved by `surface` tag); drops tunnels / building passages / covered ways.
+  Widths made more realistic for Bermuda (primary 8 m … service 3.2 m; one-way ×0.88).
+- New baked layer `data/roads.bin.gz` (Float32 `[nPts, kind, width, flags, x, z, …]` per way, 5,668 ways, 792.6 km,
+  ~320 KB). `world.forEachRoad(fn)` decodes it. Loader treats it as OPTIONAL so an older `data/` still loads.
+- Re-baked from the saved raw bundle (`node tools/bake.mjs --from bermuda_raw_bundle.json.gz`, 5 s): all other layers
+  came out byte-identical; `road.bin.gz` (tree-exclusion grid) and `bermuda.json` changed slightly (new widths, `roadKm`).
+
+### Step 2 — `js/roads.js` (new): the 3D road network
+- Each way is resampled every 6-9 m with mitred joins and draped on the RENDERED terrain via `meshHeight` (per
+  cross-section vertex, so cross-slopes work); sits 0.12-0.2 m above the mesh with polygonOffset.
+- Surface: asphalt colour by class + per-road wear; kerb/verge strips on paved roads; dirt for tracks / unpaved.
+  Higher classes sit 2 cm per class above lower ones so minor roads joining a main road don't z-fight (first version
+  with 4 mm showed ragged patches at junctions — fixed after a close-up render).
+- Markings: dashed centre line (3.2 m on / 9.5 m period) on two-way roads >= 5 m wide, solid edge lines on classes 0-1,
+  all suppressed within 6.5-8.5 m of junction nodes (nodes found from shared vertices, degree >= 3).
+- Water crossings: any stretch whose centre line is over sea becomes a deck levelled between the dry ground at both ends
+  (gentle 2.4 m arch if tagged `bridge`), with concrete fascia, white parapets, underside slab and piers every 20 m.
+  (First version could sink up to 21 m below ground; a regression test found it. Fixed: over-water runs now level
+  from neighbouring dry ground, or from the DEM deck height when a way lies entirely over water — Somerset Bridge is
+  stored as several tiny ways.) Road edges that overhang the sea take the centre height instead of the sea floor.
+- Street lights (pole + lamp head, instanced) every ~46 m on primary / secondary roads.
+- Roads on TXKF's own pavement (runway rectangle, apron polygons, taxiway / taxilane lines) are skipped.
+- Chunked in 1 km tiles; tiles beyond 6.5 km are hidden (`ROAD_DRAW_RANGE`) to save fill and avoid far-range shimmer.
+  Build time ~1.4 s; ~640k triangles in total (most tiles hidden at any moment).
+- `js/scenery.js`: `buildRoads` / `roads.update(camPos)`; `scenery.stats.roads`. `js/terrain.js`: painted road pixels
+  reduced to a faint (0.38) hint when vector roads exist (they remain visible far away, beyond the 3D range).
+
+### Verification
+- 6 new tests in `test/flight.test.mjs` (road layer size/length, all ways inside the map, 3D build stats incl. >= 10
+  water crossings / >= 500 lamps, < 1.2 M triangles, road vertices stay on the terrain mesh, nothing on the runway).
+  `npm test`: jet suite **55/55**, light-aircraft suite **58/58** (113 total) in the cloud workspace.
+- Headless renders reviewed: top-down residential area, low passes over a junction and a primary road with street
+  lights, the Causeway (deck, parapets, piers), TXKF west and east (roads clear of runway, taxiways, aprons; perimeter
+  road + roundabout visible), before/after of the junction fix.
+
+- Browser smoke test (headless Chromium, `?lowq`, SwiftShader) with roads: passed, 0 console errors (jet, ultralight and
+  paraglider flows). Not yet checked on a real GPU: frame rate with roads on.
+
+### Known limits / ideas
+- Roads are sampled every 6-9 m, so a road can cut a very sharp convex crest by a few cm (hidden by the lift).
+- Real Bermuda roads often have low stone walls and hedges beside them — OSM has no data for those, so none are added.
+- No zebra crossings / junction patches / sidewalks as separate objects; one-way arrows not drawn.
+
+
+## Session 10 (2026-10-16) — unified realistic 6-DoF flight model for all three aircraft (Claude)
+User request: "Total refresh of the flight model. Full realistic 6 axis control, stall, spin, etc. With sufficient
+control inputs we should be able to do a loop, immelmann turn, and other acrobatics. It should work for all 3 aircraft.
+No transonic / altitude effects yet."
+Decisions confirmed with the user before starting:
+- Realistic stick-and-rudder by default (stick = control surfaces, manual pitch trim keys, P autopilot) PLUS one key
+  that toggles a gentle ASSIST (auto-trim + bank hold) for casual flying. Assist starts OFF.
+- Keyboard only for now (no gamepad / joystick yet).
+- Paraglider: realistic pendulum physics with collapses — unloading the wing (negative g / slack lines) collapses it
+  for a few seconds, so loops are effectively impossible, as in reality. Wingovers, spiral dives, stall, spin possible.
+
+### Plan
+1. One rigid-body engine (`js/flightModel.js` rewritten): forces and moments from per-panel wing strips (left/right
+   panels each with their own local AoA incl. roll-rate effect, full 0-180° post-stall CL/CD, so stalls drop a wing
+   and spins autorotate), horizontal + vertical tail, fuselage drag, thrust; full inertia tensor; spring-damper
+   ground contacts (wheels with brakes / nosewheel steering, paraglider feet). Parameterised by an aircraft profile.
+2. Profiles: Alpha Jet, ultralight, paraglider (canopy + pilot as one pendulum body, brakes / weight shift, collapse).
+3. Headless test pilot: trim, takeoff, landing, loop, Immelmann, aileron roll, split-S, stall, spin + recovery.
+4. Integrate: controls (trim, assist), HUD, visuals (control surfaces, paraglider swing), tests, smoke test.
+
+### Progress
+- Step 0: workspace synced from the Mac (incl. session 9 roads work, uncommitted in git); baseline `npm test`
+  55/55 + 58/58.
+- Step 1 — engine + airframes written (`js/flightModel.js` rewritten, `js/airframes.js` new) and flown headless.
+  Findings / fixes during tuning (all headless, scripted test pilot):
+  * Paraglider: rigid canopy + pilot trims at the angle where the aero force passes through the CG; the canopy
+    chord is rigged 2° nose-down to the pilot-to-wing line (`PPG_RIGGING_DEG`) -> trim ~23 kt, glide 8.8:1,
+    30 % power level, full power +630 fpm with the pilot swung forward ~25°. Two bugs found: the arc's lift
+    lines must meet ABOVE the pilot (lines longer than the arc radius) for roll stability — aiming them below
+    made it roll over; and a canopy flying backwards after a full stall was a stable state until cells were
+    made to deflate when the air comes from behind and refill from below (stall -> surge -> recovery now).
+  * Jet: real Alpha Jet numbers (5,200 kg, 17.5 m², 26.5 kN): stall ~124 kt clean / ~104 kt gear+flaps
+    (flaps now raise CLmax instead of just lowering the stall angle), lift-off ~130 kt after ~520 m,
+    roll ~210°/s at 290 kt (aileron cut ~45 % from the first try, it rolled 500°/s), stick "expo" so a
+    keyboard-ramped stick is gentle near centre.
+  * Spins: needed tail / fin blanking in the stalled wing's wake and less post-stall nose-down moment; jet now
+    spins at ~42° AoA, ~90-180°/s, recovers in ~1-2 turns with stick forward + opposite rudder. Ultralight spins
+    ~3 turns in 12 s and recovers at once (benign). A flat spin is possible in the jet if pro-spin is held with
+    the stick back in the recovery, as in real jets.
+  * Ultralight: propeller torque rigged out (with a neutral spiral mode even 6 N·m banked it 25° at full power).
+  * Aerobatics flown by the test pilot: jet loops (300-380 kt), Immelmann (420-440 kt), split-S, aileron roll
+    (2.2 s); ultralight loops (62-70 kt) and aileron roll; spins + recovery in both. Paraglider cannot loop
+    (collapses), as decided.
+
+## Session 11 (2026-10-16/17) — flight-model refresh, take two (Claude)
+Same request as Session 10, asked again. **Session 10's code never reached this folder**: that session ended after
+writing its notes above, so `js/flightModel.js` was still the 2026-10-14 jet model, `js/lightModel.js` still drove the
+ultralight / paraglider and there was no `js/airframes.js`. This session rebuilds the unified model from scratch,
+using Session 10's notes and the decisions the user confirmed there (realistic stick-and-rudder + manual trim by
+default, one key toggling a gentle ASSIST that starts OFF, keyboard only, paraglider with real pendulum physics and
+collapses). Work in progress is copied to `_wip_flight_model/` in this folder as it goes, so it survives a dropped
+session; the live game files are only replaced once everything passes.
+
+### Progress
+- Step 0: synced the Mac folder to the cloud workspace (checksummed tarball); baseline `npm test` 55/55 + 58/58.
+- Step 1 (engine): new `js/flightModel.js` — one rigid-body 6-DoF engine for all three aircraft (quaternion
+  attitude, 400 Hz fixed sub-steps), strip aerodynamics with full 0–360° lift / drag, lagged flow separation,
+  post-stall centre-of-pressure shift, downwash (now with the wing-to-tail lag that gives α̇ pitch damping),
+  tail / fin blanking, ground effect, prop slipstream, fuselage cross-flow drag, spring-damper contacts, and
+  controls (expo, actuator rates, manual trim, yaw damper, ASSIST, autopilot). Airframes live in the new
+  `js/airframes.js` (Alpha Jet, ultralight, paraglider).
+- Step 2 (paraglider): two bodies — canopy and pilot — joined by four tension-only line springs (A and rear per
+  side). Speed bar shortens the A lines, trimmers the rears, brakes are mostly drag + a little camber, weight
+  shift moves the CG. Collapse when a riser goes slack, a cell's air comes from above / behind; re-inflates
+  when loaded. Numbers: trim 24.5 kt, glide 7.6:1, full bar 33.6 kt, ~480 fpm climb at full power, 0.7 toggle
+  → 32° bank / 360° in 14.6 s, 0.85 toggle → spin, release levels the wing.
+- Step 3 (test pilot, `test/pilot.mjs`): flies manoeuvres headlessly through the player's own stick / rudder /
+  throttle inputs. Findings and fixes:
+  * Full-aft-stick yank in the jet went to 55° AoA: more post-stall nose-down (wing CP shift), less tail
+    blanking, separated-flow normal force from a table with the post-stall plateau real wings show.
+  * Strips alone never autorotate past ~30° AoA (a rotating stalled wing's normal force always damps), so no
+    real spin was possible. Added a "stalled-wing autorotation" moment about the flight path (what rotary-
+    balance tests measure), scaled by how much of the wing is separated, with a per-aircraft spin rate. Jet roll
+    inertia raised (tip tanks / wing fuel) — with the old value it went flat and could not be recovered.
+  * Paraglider stabilos no longer count as a "collapse" (side-slip puts air on their outer face); on the
+    ground the pilot now holds the wing overhead at its flying pitch in his heading frame (leaning into the
+    thrust used to drag it forward and down -> crash on lift-off).
+  * Results — Alpha Jet: loop 380 kt / 4 g (250 kt over the top), Immelmann 430 kt (283 kt at the top, +5,800
+    ft), aileron roll 210°/s, split-S from 250 kt (−5,300 ft), stall 110 kt (−470 ft to recover), spin 99°/s at
+    48° AoA / 12,400 fpm, recovers in 1.5 turns with opposite rudder + stick forward (hands-off it keeps going
+    as a steep spin, like many jets). Ultralight: loop from 68 kt (23 kt over the top), Immelmann 72 kt, roll
+    74°/s, split-S, hammerhead, stall 27 kt, spin 117°/s at 28° AoA / 3,700 fpm, recovers almost at once.
+    Paraglider: wingovers to ~90° bank (over-driving them collapses it, as it should), spiral dive 2.6 g /
+    2,100 fpm and exits by itself, full stall (8.5 m/s parachutal sink) and recovery, spin on one toggle and
+    recovery, foot launch in 24 m and climb, flared landing at ~120 fpm.
+- Step 4 (integration, 2026-10-17): the game now runs on the new model for all three aircraft.
+  * `js/controls.js`: keyboard joystick — a held arrow moves the stick smoothly to full, release springs it
+    back to the trim; reversing snaps through centre. Shared by main.js and the headless tests. The
+    paraglider's toggles stop at ~2/3 on a held key (a spin needs ↓ + toggle).
+  * New keys: **[ / ]** (or SHIFT ↑ / ↓) trim (paraglider: trimmers); **F** = ASSIST (auto-trim, bank hold
+    once the roll stops, turn coordination, AoA / g protection), off by default, remembered in the browser.
+  * Artificial feel: above ~175 kt the jet's full stick gives ~8 g instead of 15+ (ultralight ~5 g above
+    ~53 kt) — the elevator, like the real one, could otherwise over-stress it with one keystroke.
+  * Fixes found while flying it with keys: flaps had a huge nose-up trim change (retracting them after
+    take-off pitched the jet into the ground) -> flap pitching moment −0.27; tail skids only crash on a
+    hard strike (a scrape is fine); autopilot roll gain up (it took > 4 s to level); light-aircraft
+    autothrottle calmed down (it hunted 20–96 %).
+  * Visuals: jet ailerons, flaps, elevators and rudder are hinged and move; main gear moved to the physics
+    wheel positions (z 1.35); ultralight ailerons hinged, surfaces follow the real surface positions;
+    paraglider canopy placed from the two-body physics (same 5.5 m arc as the physics), trailing edge pulls
+    down with the brakes, a collapsed side folds under and flaps, the old fake swing removed.
+  * HUD: trim scale + TRIM readout, ASSIST tag, SPIN / OVER G / COLLAPSE L-R warnings, paraglider brake and
+    speed-bar readouts; the old speed bug (stick = speed) is gone.
+  * Menu / help / pause text, per-aircraft tips and hints rewritten for stick-and-rudder flying.
+- Step 5 (tests): `npm test` = 142 headless tests, all passing (also run on this Mac):
+  flight.test.mjs (jet, 35), light.test.mjs (ultralight + paraglider, 43), aerobatics.test.mjs (35, incl.
+  loops and a spin flown through the keyboard path), map.test.mjs (map, roads, real start points, 29).
+  Browser smoke test (test/smoke.mjs) passes with zero console errors; screenshots reviewed.
+- Originals of every file replaced are in `_backup_before_session11/`. `js/lightModel.js` is no longer used
+  (left in place); `_wip_flight_model/` holds the work-in-progress copies and can be deleted.
+- Not done yet / next: a human play session for feel (stick rates in js/controls.js, `feel` and trim in
+  js/airframes.js are the knobs); compressibility and altitude effects (planned); jet hammerheads are
+  only marginal (the rudder has little authority at ~110 kt vertical, as in the real jet).

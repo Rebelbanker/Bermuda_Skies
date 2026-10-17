@@ -1,11 +1,18 @@
 // Procedural cartoon POWERED PARAGLIDER: an arched, striped ram-air canopy, suspension lines,
-// and a pilot in a harness with a caged pusher motor on his back. The pilot swings a little
-// under the wing (power torque, weight shift) and runs on the ground for the foot launch.
+// and a pilot in a harness with a caged pusher motor on his back.
 //
-// Body frame (three.js): +X right, +Y up, -Z forward. The origin is the pilot's seat / centre of
-// mass, PPG.gearH (0.95 m) above the ground when standing. The canopy flies ~7 m overhead.
+// The flight model (js/flightModel.js, airframe PPG in js/airframes.js) flies the canopy and the
+// pilot as two bodies joined by the lines, so this visual just puts them where the physics has them:
+// the root follows the pilot, the canopy group is placed from the canopy body's pose relative to the
+// pilot, and the cloth is bent per frame for the brakes (trailing edge pulled down) and collapses
+// (tips folding under, the leading edge tucking in a frontal).
+//
+// Body frame (three.js): +X right, +Y up, -Z forward. The origin is the pilot's seat, 0.95 m above
+// the ground when standing. The canopy's own origin is the top of its arc.
 
 import * as THREE from 'three';
+import { PPG_R, PPG_ARC, PPG_CHORD, PPG_TIP_CHORD } from './airframes.js';
+import { qRotateInv } from './math3d.js';
 
 function mat(color, metalness = 0.1, roughness = 0.6, extra = {}) {
   return new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
@@ -27,15 +34,19 @@ function setBar(m, a, b) {
 }
 
 // ---- canopy geometry --------------------------------------------------------------------------
-// Arched planform: span stations on a circular arc (tips hang down), elliptic-ish chord taper,
-// an airfoil section with a thick nose, cells coloured in alternating stripes.
-export const CANOPY = { halfSpan: 5.4, arcDeg: 52, chord: 2.6, tipChord: 1.3, y: 7.0, z: -0.55 };
+// The same arc, chords and sweep as the physics canopy (airframes.js): span stations on a circular
+// arc of radius PPG_R (tips hang down), elliptic-ish chord taper, an airfoil section with a thick
+// nose, cells coloured in alternating stripes.
+export const CANOPY = { R: PPG_R, arc: PPG_ARC, chord: PPG_CHORD, tipChord: PPG_TIP_CHORD };
+const chordAt = (f) => CANOPY.tipChord + (CANOPY.chord - CANOPY.tipChord) * Math.sqrt(Math.max(0, 1 - f * f));
+const leAt = (c, f) => -0.32 * c + 0.12 * f * f;
 
 function buildCanopy() {
   const NS = 48;                         // span stations
   const NC = 12;                         // chord stations per surface
-  const phiMax = CANOPY.arcDeg * Math.PI / 180;
-  const R = CANOPY.halfSpan / Math.sin(phiMax);
+  const phiMax = CANOPY.arc;
+  const R = CANOPY.R;
+  const meta = [];                        // per vertex: span station f, chord fraction, arc normal
   const colA = new THREE.Color(0xff5a5f), colB = new THREE.Color(0xfff6e8), colTip = new THREE.Color(0x2ec4b6);
   const under = (c) => c.clone().lerp(new THREE.Color(0xffffff), 0.25);
   const pos = [], col = [], idx = [];
@@ -47,8 +58,8 @@ function buildCanopy() {
     const phi = f * phiMax;
     const px = R * Math.sin(phi), py = R * Math.cos(phi) - R;
     const nx = Math.sin(phi), ny = Math.cos(phi);       // "up" normal of the arc
-    const c = CANOPY.tipChord + (CANOPY.chord - CANOPY.tipChord) * Math.sqrt(Math.max(0, 1 - f * f));
-    const zLE = -0.32 * c + 0.12 * f * f;              // slight sweep at the tips
+    const c = chordAt(f);
+    const zLE = leAt(c, f);                            // slight sweep at the tips
     const cell = Math.floor((f + 1) / 2 * 22);
     const tip = Math.abs(f) > 0.86;
     const top = tip ? colTip : (cell % 2 ? colA : colB);
@@ -60,6 +71,7 @@ function buildCanopy() {
         const yl = s === 0 ? t * 0.75 + 0.03 * c * Math.sin(Math.PI * uu) : -t * 0.25;
         const z = zLE + uu * c;
         pos.push(px + nx * yl, py + ny * yl, z);
+        meta.push({ f, u: uu, nx, ny, yl, c });
         const cc = s === 0 ? top : under(top);
         col.push(cc.r, cc.g, cc.b);
       }
@@ -92,17 +104,52 @@ function buildCanopy() {
   const attach = [];
   for (const f of [-0.95, -0.7, -0.45, -0.18, 0.18, 0.45, 0.7, 0.95]) {
     const phi = f * phiMax;
-    const c = CANOPY.tipChord + (CANOPY.chord - CANOPY.tipChord) * Math.sqrt(Math.max(0, 1 - f * f));
-    const zLE = -0.32 * c + 0.12 * f * f;
+    const c = chordAt(f);
+    const zLE = leAt(c, f);
     for (const u of [0.18, 0.62]) {
       attach.push({
-        side: Math.sign(f),
-        p: new THREE.Vector3(R * Math.sin(phi), R * Math.cos(phi) - R, zLE + u * c),
+        side: Math.sign(f), f, u,
+        base: new THREE.Vector3(R * Math.sin(phi), R * Math.cos(phi) - R, zLE + u * c),
+        p: new THREE.Vector3(),
       });
     }
   }
-  return { mesh: m, attach };
+  return { mesh: m, attach, meta, base: Float32Array.from(pos) };
 }
+
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// Bend the cloth: brakes pull the trailing edge down (outer cells most); a collapsed side folds its
+// tip down and under, flapping; a frontal tucks the leading edge in. Returns the offset of a point
+// at span station f / chord fraction u (used for the line attachment points too).
+function deform(out, x, y, z, m, w, t) {
+  const side = m.f >= 0 ? 1 : -1;
+  const af = Math.abs(m.f);
+  const brake = side > 0 ? w.brakeR : w.brakeL;
+  const col = side > 0 ? w.collapseR : w.collapseL;
+  // brakes: trailing edge down along the arc normal
+  const bw = brake * Math.pow(af, 0.6) * sstep(0.5, 1, m.u) * 0.75;
+  x -= m.nx * bw; y -= m.ny * bw;
+  if (col > 0.01) {
+    // the outer part of the wing (more of it, the bigger the collapse) folds down and inwards
+    const fold = 1 - 0.85 * col;
+    const g = sstep(fold, Math.min(1, fold + 0.25), af) * col;
+    if (g > 0) {
+      const xf = side * CANOPY.R * Math.sin(fold * CANOPY.arc);
+      x = xf + (x - xf) * (1 - 0.55 * g);
+      y -= g * (1.6 + 0.4 * Math.sin(t * 9 + af * 7));
+      z += g * 0.3 * Math.sin(t * 7 + m.u * 4);
+    }
+  }
+  const frontal = Math.min(w.collapseL, w.collapseR);
+  if (frontal > 0.05) {
+    const g = (1 - sstep(0, 0.5, m.u)) * frontal;
+    y -= g * 1.1; z += g * 0.9;
+  }
+  return out.set(x, y, z);
+}
+
+
 
 export function createParaglider() {
   const root = new THREE.Group();
@@ -112,12 +159,14 @@ export function createParaglider() {
   cockpitGroup.visible = false;
   root.add(bodyGroup, gearGroup, cockpitGroup);
 
-  // ---- canopy ----
+  // ---- canopy (placed every frame from the canopy body's pose; starts overhead) ----
   const canopyGroup = new THREE.Group();
-  canopyGroup.position.set(0, CANOPY.y, CANOPY.z);
-  const { mesh: canopy, attach } = buildCanopy();
+  canopyGroup.position.set(0, 7.0, -0.14);
+  const { mesh: canopy, attach, meta, base } = buildCanopy();
   canopyGroup.add(canopy);
   bodyGroup.add(canopyGroup);
+  const posAttr = canopy.geometry.getAttribute('position');
+  let lastWing = '';
 
   // ---- pilot + paramotor (they swing about the hang points) ----
   const swing = new THREE.Group();
@@ -222,7 +271,8 @@ export function createParaglider() {
   P.add(beacon);
 
   const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3();
-  let propAngle = 0, runPhase = 0, swingX = 0, swingZ = 0;
+  const tmpQ = new THREE.Quaternion(), tmpQ2 = new THREE.Quaternion();
+  let propAngle = 0, runPhase = 0, clock = 0;
 
   // harness coordinates -> bodyGroup coordinates (through the swing pivot)
   function toBody(v, out) {
@@ -250,27 +300,50 @@ export function createParaglider() {
   }
 
   function update(s, dt) {
-    // swing: power torque leans the pilot back, weight shift leans him into the turn
-    const wantX = (s.throttle || 0) * 0.16 - Math.max(0, s.stickP || 0) * 0.06;
-    const wantZ = -(s.stickR || 0) * 0.16;
-    const k = 1 - Math.exp(-dt * 3);
-    swingX += (wantX - swingX) * k;
-    swingZ += (wantZ - swingZ) * k;
-    swing.rotation.set(s.onGround ? 0 : swingX, 0, s.onGround ? 0 : swingZ);
+    clock += dt;
+    // the pilot's own attitude is the root's (the physics swings him); weight shift leans him a little
+    swing.rotation.set(0, 0, s.onGround ? 0 : -(s.weightShift || 0) * 0.12);
     swing.updateMatrix();
     P.updateMatrix();
 
+    // canopy: its pose relative to the pilot, straight from the two-body physics
+    if (s.canopy && s.canopyVpos && s.vpos) {
+      const rel = qRotateInv(s.q, { x: s.canopyVpos.x - s.vpos.x, y: s.canopyVpos.y - s.vpos.y, z: s.canopyVpos.z - s.vpos.z });
+      canopyGroup.position.set(rel.x, rel.y, rel.z);
+      // q_rel = q_pilot⁻¹ · q_canopy
+      tmpQ.set(-s.q.x, -s.q.y, -s.q.z, s.q.w).multiply(tmpQ2.set(s.canopy.q.x, s.canopy.q.y, s.canopy.q.z, s.canopy.q.w));
+      canopyGroup.quaternion.copy(tmpQ);
+    }
+    canopyGroup.updateMatrix();
+
+    // cloth: brakes and collapses (only rebuilt when something changed, or while it flaps)
+    const w = { brakeL: s.brakeL || 0, brakeR: s.brakeR || 0, collapseL: s.collapseL || 0, collapseR: s.collapseR || 0 };
+    const key = `${w.brakeL.toFixed(2)}${w.brakeR.toFixed(2)}${w.collapseL.toFixed(2)}${w.collapseR.toFixed(2)}`;
+    const flapping = w.collapseL > 0.01 || w.collapseR > 0.01;
+    if (key !== lastWing || flapping) {
+      lastWing = key;
+      for (let i = 0; i < meta.length; i++) {
+        deform(tmpA, base[i * 3], base[i * 3 + 1], base[i * 3 + 2], meta[i], w, clock);
+        posAttr.setXYZ(i, tmpA.x, tmpA.y, tmpA.z);
+      }
+      posAttr.needsUpdate = true;
+      canopy.geometry.computeVertexNormals();
+      for (const a of attach) {
+        const nx = Math.sin(a.f * CANOPY.arc), ny = Math.cos(a.f * CANOPY.arc);
+        deform(a.p, a.base.x, a.base.y, a.base.z, { f: a.f, u: a.u, nx, ny }, w, clock);
+      }
+    }
+
     poseLegs(s.onGround, s.speed || 0, dt);
 
-    // arms reach up to the risers; the toggles go down with the brake input
+    // arms reach up to the risers; the hands come down with the brake toggles
     for (const [i, arm] of [armL, armR].entries()) {
-      const sgn = i === 0 ? -1 : 1;
-      const brake = Math.max(0, s.stickP || 0) * 0.25 + Math.max(0, sgn * (s.stickR || 0)) * 0.3;
-      const hand = tmpB.set(sgn * 0.32, 1.08 - brake, -0.08);
+      const brake = i === 0 ? w.brakeL : w.brakeR;
+      const hand = tmpB.set((i === 0 ? -1 : 1) * 0.32, 1.08 - brake * 0.55, -0.08 + brake * 0.08);
       setBar(arm, shoulder[i], hand);
     }
 
-    // risers and lines
+    // risers and lines (riser tops in harness coordinates -> body; line ends on the canopy -> body)
     for (let i = 0; i < 2; i++) {
       toBody(riserBase[i], tmpA);
       toBody(riserTopLocal[i], tmpB);
@@ -279,7 +352,7 @@ export function createParaglider() {
     toBody(riserTopLocal[0], tmpA);
     toBody(riserTopLocal[1], tmpC);
     for (const L of lines) {
-      const top = tmpB.copy(L.a.p).add(canopyGroup.position);
+      const top = tmpB.copy(L.a.p).applyMatrix4(canopyGroup.matrix);
       setBar(L.m, L.a.side < 0 ? tmpA : tmpC, top);
     }
 
@@ -289,9 +362,6 @@ export function createParaglider() {
     const blur = Math.min(1, Math.max(0, ((s.throttle || 0) - 0.06) * 3));
     discMat.opacity = 0.3 * blur;
     prop.visible = blur < 0.95;
-
-    // the canopy flexes a little with the bank (outer tip lifts)
-    canopyGroup.rotation.z = -(s.bank || 0) * 0.08;
   }
 
   let hideHead = false;

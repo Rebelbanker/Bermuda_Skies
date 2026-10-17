@@ -99,6 +99,21 @@ const D2R = Math.PI / 180;
 // default (jet) HUD scales; light aircraft pass their own via s.hudCfg
 const HUD_JET = { speedSpan: 60, speedMinor: 10, speedMajor: 50, altSpan: 600, altMinor: 100, altMajor: 500, mach: true, gear: true };
 
+// TRIM readout: + = nose-up trim. Paraglider: the trimmers (released = fast, pulled = slow).
+function trimText(s) {
+  const t = Math.round((s.trim || 0) * 100);
+  if (s.wing) return t > 3 ? `TRIM SLOW ${t}` : t < -3 ? `TRIM FAST ${-t}` : 'TRIM NEUTRAL';
+  return `TRIM ${t > 0 ? '+' : ''}${t}`;
+}
+// the one blinking warning (most urgent first)
+function warningText(s) {
+  if (s.wing && s.wing.collapse > 0.3) return s.wing.collapse > 0.85 && Math.abs(s.wing.collapseL - s.wing.collapseR) < 0.3 ? 'COLLAPSE' : 'COLLAPSE ' + (s.wing.collapseL > s.wing.collapseR ? 'L' : 'R');
+  if (s.spinning) return 'SPIN';
+  if (s.stalled) return 'STALL';
+  if (s.overG) return 'OVER G';
+  return '';
+}
+
 export class HUD {
   constructor(canvas) {
     this.canvas = canvas;
@@ -120,8 +135,10 @@ export class HUD {
   }
 
   // s: {view, speedKt, altFt, aglFt, heading, pitchDeg, rollDeg, vsiFpm, throttle, gearDown,
-  //     onGround, stalled, overWater, landed, pullUp, hint, brakeOn, airbrake, mach, ab,
-  //     gLoad, aoaDeg, velR, velU, velF, fov, autopilot, timeScale, brightness, declutter, flash}
+  //     onGround, stalled, spinning, overG, overWater, landed, pullUp, hint, brakeOn, airbrake, mach, ab,
+  //     gLoad, aoaDeg, velR, velU, velF, fov, autopilot, timeScale, brightness, declutter, flash,
+  //     trim (−1..1, + = nose up / paraglider trimmers slow), assist,
+  //     wing (paraglider only: {brakeL, brakeR, bar, collapse, collapseL, collapseR, lineG})}
   draw(s, dt) {
     this.t += dt;
     const ctx = this.ctx;
@@ -342,15 +359,18 @@ export class HUD {
     tape(xs, -1, Math.max(0, s.speedKt), tH / hc.speedSpan, hc.speedMinor, hc.speedMajor, (v, box) => String(Math.round(v)));
     tape(xa, 1, Math.max(0, s.altFt), tH / hc.altSpan, hc.altMinor, hc.altMajor,
       (v, box) => box ? Math.round(v).toLocaleString('en-US') : (v === 0 ? '0' : hc.altSpan < 400 ? String(v) : (v / 1000).toFixed(1)));
-    // speed bug: the airspeed the stick is asking for (light aircraft: stick = speed)
-    if (hc.speedBug && s.targetKt != null && dcl < 2) {
-      const by = cy - (s.targetKt - s.speedKt) * (tH / hc.speedSpan);
-      if (Math.abs(by - cy) < tH) {
-        ctx.beginPath();
-        ctx.moveTo(xs + 2, by); ctx.lineTo(xs + fs * 0.9, by - fs * 0.45); ctx.lineTo(xs + fs * 0.9, by + fs * 0.45);
-        ctx.closePath();
-        ctx.stroke();
-      }
+    // trim scale: a small vertical bar inboard of the speed tape (caret = trim position, up = nose up)
+    if (s.trim != null && dcl < 2) {
+      const tx = xs + fs * 0.9, th = tH * 0.55;
+      ctx.beginPath();
+      ctx.moveTo(tx, cy - th); ctx.lineTo(tx, cy + th);
+      ctx.moveTo(tx - fs * 0.25, cy); ctx.lineTo(tx + fs * 0.25, cy);
+      ctx.stroke();
+      const ty = cy - Math.max(-1, Math.min(1, s.trim)) * th;
+      ctx.beginPath();
+      ctx.moveTo(tx + fs * 0.15, ty); ctx.lineTo(tx + fs * 0.75, ty - fs * 0.35); ctx.lineTo(tx + fs * 0.75, ty + fs * 0.35);
+      ctx.closePath();
+      ctx.fill();
     }
 
     // ---- data blocks ----
@@ -364,10 +384,11 @@ export class HUD {
       ctx.fillStyle = s.mach > 0.95 ? `rgba(255,214,90,${B})` : col();
       ctx.fillText(`M ${Math.max(0, s.mach || 0).toFixed(2)}`, lx, ly + lh);
       ctx.fillStyle = col();
-    } else if (hc.speedBug && s.targetKt != null) {
-      ctx.fillText(`SPD ${Math.round(s.targetKt)}`, lx, ly + lh);
+    } else if (s.wing) {
+      ctx.fillText(`BAR ${Math.round((s.wing.bar || 0) * 100)}%`, lx, ly + lh);
     }
     if (dcl < 2) ctx.fillText(`α ${(s.aoaDeg || 0).toFixed(1)}`, lx, ly + lh * 2);
+    if (s.trim != null) ctx.fillText(trimText(s), lx, ly - lh);
     // below the speed tape: throttle / AB / gear / brakes
     ly = cy + tH + lh * 0.9;
     ctx.fillText(`THR ${Math.round((s.throttle || 0) * 100)}%`, lx, ly);
@@ -381,10 +402,12 @@ export class HUD {
     else if (s.label) ctx.fillText(s.label, lx, ly);
     if (s.airbrake) ctx.fillText('SPD BRK', lx, ly + lh);
     else if (s.brakeOn && s.onGround) ctx.fillText('BRAKES', lx, ly + lh);
-    // right side: VSI, radar altitude, autopilot, time
+    else if (s.wing) ctx.fillText(`BRK ${Math.round(s.wing.brakeL * 100)}/${Math.round(s.wing.brakeR * 100)}`, lx, ly + lh);
+    // right side: VSI, radar altitude, autopilot / assist, time
     const rx = xa + fs * 0.6;
     ly = cy - tH - lh * 2.6;
     if (s.autopilot) ctx.fillText(hc.apLabel || 'AP ALT', rx, ly);
+    else if (s.assist) ctx.fillText('ASSIST', rx, ly);
     if (s.timeScale > 1) ctx.fillText(`TIME x${s.timeScale}`, rx, ly + lh);
     ly = cy + tH + lh * 0.9;
     const vsi = Math.round(s.vsiFpm / 10) * 10;
@@ -393,10 +416,11 @@ export class HUD {
 
     // ---- warnings / messages ----
     ctx.textAlign = 'center';
-    if (s.stalled && blink) {
+    const warn = warningText(s);
+    if (warn && blink) {
       ctx.fillStyle = `rgba(255,80,80,${Math.max(0.7, B)})`;
       ctx.font = `bold ${Math.round(fs * 2)}px ${mono}`;
-      ctx.fillText('STALL', cx, gTop + fs * 2.4);
+      ctx.fillText(warn, cx, gTop + fs * 2.4);
     }
     if (s.pullUp && blink) {
       ctx.fillStyle = `rgba(255,80,80,${Math.max(0.7, B)})`;
@@ -466,9 +490,14 @@ export class HUD {
     if ((s.ab || 0) > 0.5) tags.push('AB');
     if (hc.gear) tags.push(s.gearDown ? 'GEAR DN' : 'GEAR UP');
     else if (s.label) tags.push(s.label);
-    if (hc.speedBug && s.targetKt != null && !s.onGround) tags.push(`SPD ${Math.round(s.targetKt)}`);
+    if (s.trim != null) tags.push(trimText(s));
+    if (s.wing) {
+      if (s.wing.brakeL > 0.02 || s.wing.brakeR > 0.02) tags.push(`BRK ${Math.round(s.wing.brakeL * 100)}/${Math.round(s.wing.brakeR * 100)}`);
+      if (s.wing.bar > 0.02) tags.push(`BAR ${Math.round(s.wing.bar * 100)}%`);
+    }
     if (s.airbrake) tags.push('SPD BRK'); else if (s.brakeOn && s.onGround) tags.push('BRAKES');
     if (s.autopilot) tags.push(hc.apLabel ? hc.apLabel.split(' ')[0] : 'AP');
+    else if (s.assist) tags.push('ASSIST');
     if (s.timeScale > 1) tags.push(`TIME x${s.timeScale}`);
     ctx.font = 'bold 12px "SF Mono", Menlo, monospace';
     ctx.fillStyle = 'rgba(200,235,215,0.85)';
@@ -476,10 +505,11 @@ export class HUD {
     ctx.fillText(tags.join('  ·  '), sx + 14, sy - 12);
     ctx.textAlign = 'center';
     let wy = sy - 40;
-    if (s.stalled && blink) {
+    const warn = warningText(s);
+    if (warn && blink) {
       ctx.fillStyle = '#ff5252';
       ctx.font = 'bold 34px monospace';
-      ctx.fillText('STALL', w / 2, wy);
+      ctx.fillText(warn, w / 2, wy);
       wy -= 40;
     }
     if (s.pullUp && blink) {

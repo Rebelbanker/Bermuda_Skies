@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { RUNWAY, height, getWorld } from './terrain.js';
+import { buildRoads } from './roads.js';
 import { CLS } from './world.js';
 import { edt } from '../tools/bake-lib.mjs';
 
@@ -755,18 +756,20 @@ export function buildScenery(scene) {
   const ocean = buildOcean(scene, w);
   const clouds = buildClouds(scene);
   buildAirport(scene, w);
+  const roads = buildRoads(scene, w);
   const bstats = buildBuildings(scene, w);
   const trees = buildTrees(scene, w);
   buildLandmarks(scene, w);
   buildLights(scene);
   return {
-    ocean, clouds, trees, stats: { buildings: bstats, trees: trees.total, palms: trees.palms },
+    ocean, clouds, trees, roads, stats: { buildings: bstats, trees: trees.total, palms: trees.palms, roads: roads.stats },
     update(t, dt, camPos) {
       ocean.time = t;
       ocean.mesh.position.set(camPos.x, 0, camPos.z);
       sky.position.copy(camPos);
       clouds.update(dt, camPos);
       trees.update(camPos);
+      roads.update(camPos);
     },
   };
 }

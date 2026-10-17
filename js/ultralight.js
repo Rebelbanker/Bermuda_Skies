@@ -1,8 +1,9 @@
 // Procedural cartoon ULTRALIGHT: high strut-braced wing, bubble pod, tractor prop, tail boom,
 // fixed tricycle gear, plus a small instrument panel for the cockpit view. All primitives.
 //
-// Body frame (three.js): +X right, +Y up, -Z forward. The origin is the centre of mass, which
-// sits ULTRALIGHT.gearH (1.25 m) above the ground when the aircraft is on its wheels.
+// Body frame (three.js): +X right, +Y up, -Z forward. The origin sits 1.25 m above the ground when
+// the aircraft is on its wheels; js/airframes.js describes the aerodynamics in the same coordinates
+// (the centre of gravity is at (0, −0.12, −0.95)).
 
 import * as THREE from 'three';
 
@@ -54,6 +55,7 @@ export function createUltralight({ gaugeCanvas } = {}) {
   const dark = mat(0x2b2f36, 0.4, 0.6);
   const tire = mat(0x1b1d20, 0.1, 0.9);
 
+  const ailerons = [];
   // ---- wing (span 10 m, chord 1.6 m), high on the cabane, leading edge at z = -1.55 ----
   const WING_Y = 0.85, WING_LE = -1.55, CHORD = 1.6, SPAN = 10;
   const wing = wingPanel(SPAN, CHORD, 0.13, yellow);
@@ -68,10 +70,14 @@ export function createUltralight({ gaugeCanvas } = {}) {
     const tip = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.2, CHORD), white);
     tip.position.set(s * SPAN / 2, WING_Y + 0.05, WING_LE + CHORD / 2);
     bodyGroup.add(tip);
-    // aileron hinge line stripe
+    // aileron: hinged at 74 % chord on the outer wing, moves with the stick
+    const ailPivot = new THREE.Group();
+    ailPivot.position.set(s * 3.4, WING_Y + 0.02, WING_LE + CHORD - 0.42);
     const ail = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.03, 0.42), white);
-    ail.position.set(s * 3.4, WING_Y + 0.025, WING_LE + CHORD - 0.24);
-    bodyGroup.add(ail);
+    ail.position.z = 0.21;
+    ailPivot.add(ail);
+    bodyGroup.add(ailPivot);
+    ailerons.push({ s, pivot: ailPivot });
   }
 
   // ---- pod (seat shell) + bubble windscreen ----
@@ -231,9 +237,12 @@ export function createUltralight({ gaugeCanvas } = {}) {
     const blur = Math.min(1, Math.max(0, (s.throttle - 0.08) * 3));
     discMat.opacity = 0.32 * blur;
     prop.visible = blur < 0.95;
-    // control surfaces follow the virtual stick / rudder
-    elevator.rotation.x = -(s.stickP || 0) * 0.35;
-    rudder.rotation.y = -(s.sideSlip || 0) * 2.5;
+    // control surfaces follow the flight model's surface positions (stick + trim, after the actuators):
+    // + elevator = trailing edge up, + aileron = right aileron up, + rudder = trailing edge right
+    const surf = s.surf || { e: 0, a: 0, r: 0 };
+    elevator.rotation.x = -surf.e * 0.4;
+    rudder.rotation.y = surf.r * 0.45;
+    for (const A of ailerons) A.pivot.rotation.x = -A.s * surf.a * 0.35;
   }
 
   function applyView(view) {

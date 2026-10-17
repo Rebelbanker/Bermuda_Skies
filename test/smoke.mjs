@@ -1,8 +1,9 @@
 // Headless browser smoke test — run with: node test/smoke.mjs  (server must be running: npm start)
-// Flies the real game through the real keyboard path with the DOS-style controls:
-// JET: menu -> runway takeoff (SHIFT+= , ↓ rotate) -> gear up -> bank -> cockpit view
-// (camera must roll with the jet) -> HUD view -> autopilot -> pause -> restart.
-// ULTRALIGHT: pick it on the menu -> runway takeoff -> fixed gear -> bank holds -> cockpit view.
+// Flies the real game through the real keyboard path with the DOS-style controls (keyboard joystick,
+// stick-and-rudder by default):
+// JET: menu -> runway takeoff (SHIFT+= , ↓ rotate) -> gear up -> bank -> trim ] -> ASSIST (F) holds
+// the bank -> cockpit view (camera must roll with the jet) -> HUD view -> autopilot -> pause -> restart.
+// ULTRALIGHT: pick it on the menu -> runway takeoff -> fixed gear -> bank -> cockpit view.
 // PARAGLIDER: pick it -> beach foot launch -> brake-toggle turn, wing levels on release -> cruise hold.
 // Fails on page errors, console errors or wrong control responses.
 //
@@ -47,6 +48,7 @@ const flight = () => page.evaluate(() => {
     state: b.state, view: b.view, onGround: s.onGround, crashed: s.crashed, reason: s.crashReason,
     kt: s.speed * 1.944, ft: s.pos.y * 3.28, vsi: s.vsi, gearDown: s.gearDown, throttle: s.throttle,
     pitch: -Math.asin(uz) * 57.2958, bankR: -Math.atan2(ux, uy) * 57.2958, autopilot: b.autopilot,
+    trim: s.trim, assist: s.assist,
     camDot: Math.abs(c.x * q.x + c.y * q.y + c.z * q.z + c.w * q.w),   // 1 = camera == airframe attitude
   };
 });
@@ -72,29 +74,48 @@ try {
   // SHIFT + =  -> max power, then the takeoff roll
   await tap('Equal', ['Shift']);
   let f;
-  for (let i = 0; i < 40; i++) { await advance(0.5); f = await flight(); if (f.kt >= 115) break; }
+  for (let i = 0; i < 80; i++) { await advance(0.25); f = await flight(); if (f.kt >= 125) break; }
   expect(f.throttle > 0.95, 'SHIFT += gives full power');
-  expect(f.kt >= 115 && f.onGround, `accelerates to rotation speed (${f.kt.toFixed(0)} kt)`);
+  expect(f.kt >= 125 && f.onGround, `accelerates to rotation speed (${f.kt.toFixed(0)} kt)`);
   await shot('3-takeoff-roll');
 
-  // DOS stick: ↓ = stick back = nose up
-  await hold('ArrowDown', 1.4);
-  await advance(3);
+  // DOS stick: ↓ = stick back = nose up (a short hold: the keyboard stick ramps up, full back
+  // stick at 125 kt would scrape the tail)
+  await hold('ArrowDown', 0.7);
+  await advance(4);
   f = await flight();
   expect(!f.onGround && f.pitch > 3 && f.ft > 90, `↓ rotates and climbs (pitch ${f.pitch.toFixed(1)}°, ${f.ft.toFixed(0)} ft)`);
   await tap('KeyG'); await advance(3);
   expect(!(await flight()).gearDown, 'G retracts the gear in the air');
+  // climb out: power back to 60 %, hands off on the take-off trim
+  for (let i = 0; i < 4; i++) await tap('Minus');
+  await advance(12);
   await shot('4-climb');
 
-  // roll right after takeoff, release: bank holds
-  await hold('ArrowRight', 0.4); await advance(1);
+  // roll right after takeoff, release: stick and rudder, so the bank stays roughly where it was put
+  await hold('ArrowRight', 0.25); await advance(1);
   const b0 = (await flight()).bankR;
   await advance(4);
   const b1 = (await flight()).bankR;
-  expect(b0 > 15, `→ banks right after takeoff (${b0.toFixed(1)}°)`);
-  expect(Math.abs(b1 - b0) < 3, `bank holds hands-off (${b0.toFixed(1)}° -> ${b1.toFixed(1)}°)`);
+  expect(b0 > 10, `→ banks right after takeoff (${b0.toFixed(1)}°)`);
+  expect(Math.abs(b1 - b0) < 10, `bank stays put hands-off (${b0.toFixed(1)}° -> ${b1.toFixed(1)}°)`);
   await hold('ArrowLeft', 0.8); await advance(0.8);
   expect((await flight()).bankR < -5, '← rolls back through level into a left bank');
+  // trim: ] trims nose up
+  const t0 = (await flight()).trim;
+  await hold('BracketRight', 1.0);
+  expect((await flight()).trim > t0 + 0.1, `] trims nose up (${t0.toFixed(2)} -> ${(await flight()).trim.toFixed(2)})`);
+  await hold('BracketLeft', 1.0);
+  // ASSIST (F): holds the bank it is left in
+  await tap('KeyF'); await advance(0.2);
+  expect((await flight()).assist, 'F turns ASSIST on');
+  await hold('ArrowRight', 0.6); await advance(3);
+  const a0 = (await flight()).bankR;
+  await advance(4);
+  const a1 = (await flight()).bankR;
+  expect(Math.abs(a1 - a0) < 3, `ASSIST holds the bank (${a0.toFixed(1)}° -> ${a1.toFixed(1)}°)`);
+  await tap('KeyF'); await advance(0.2);
+  expect(!(await flight()).assist, 'F turns ASSIST off again');
 
   // cockpit view: the camera is locked to the airframe (rolls with the jet)
   await tap('F1'); await advance(0.2);
@@ -107,14 +128,15 @@ try {
 
   // ↑ = stick forward = nose down
   const p0 = (await flight()).pitch;
-  await hold('ArrowUp', 0.8);
-  expect((await flight()).pitch < p0 - 3, '↑ pushes the nose down');
+  await hold('ArrowUp', 0.6); await advance(0.3);
+  const p1 = (await flight()).pitch;
+  expect(p1 < p0 - 3, `↑ pushes the nose down (${p0.toFixed(1)}° -> ${p1.toFixed(1)}°)`);
 
   // autopilot levels the wings
   await hold('ArrowRight', 0.4);
   await tap('KeyP'); await advance(4);
   f = await flight();
-  expect(f.autopilot && Math.abs(f.bankR) < 3, `P autopilot levels the wings (${f.bankR.toFixed(1)}°)`);
+  expect(f.autopilot && Math.abs(f.bankR) < 3, `P autopilot levels the wings (${f.bankR.toFixed(1)}°, ap ${f.autopilot}, ${f.kt.toFixed(0)} kt, pitch ${f.pitch.toFixed(0)}°)`);
   await hold('ArrowDown', 0.2);
   expect(!(await flight()).autopilot, 'stick input disconnects the autopilot');
 
@@ -148,7 +170,7 @@ try {
   await tap('Equal', ['Shift']);
   for (let i = 0; i < 30; i++) { await advance(0.5); f = await flight(); if (f.kt >= 32) break; }
   expect(f.kt >= 32 && f.onGround, `ultralight: accelerates to ~35 kt (${f.kt.toFixed(0)} kt)`);
-  await hold('ArrowDown', 1.5); await advance(6);
+  await hold('ArrowDown', 0.6); await advance(6);
   f = await flight();
   expect(!f.onGround && f.ft > 40 && !f.crashed, `ultralight: ↓ lifts off and climbs (${f.ft.toFixed(0)} ft, ${f.kt.toFixed(0)} kt)`);
   await tap('KeyG'); await advance(0.2);
@@ -157,7 +179,8 @@ try {
   const ub0 = (await flight()).bankR;
   await advance(4);
   const ub1 = (await flight()).bankR;
-  expect(ub0 > 8 && Math.abs(ub1 - ub0) < 3, `ultralight: → banks and holds (${ub0.toFixed(1)}° -> ${ub1.toFixed(1)}°)`);
+  expect(ub0 > 8 && Math.abs(ub1 - ub0) < 10, `ultralight: → banks and stays roughly there (${ub0.toFixed(1)}° -> ${ub1.toFixed(1)}°)`);
+  await hold('ArrowLeft', 0.5); await advance(1);
   await tap('F1'); await advance(0.3);
   f = await flight();
   expect(f.view === 'cockpit' && f.camDot > 0.9999, 'ultralight: F1 cockpit camera locked to the airframe');
@@ -185,10 +208,10 @@ try {
   await shot('10-paraglider-climb');
   await hold('ArrowRight', 2.5);
   const pb0 = (await flight()).bankR;
-  await advance(4);
+  await advance(8);
   const pb1 = (await flight()).bankR;
   expect(pb0 > 18, `paraglider: holding → turns (bank ${pb0.toFixed(1)}°)`);
-  expect(Math.abs(pb1) < 5, `paraglider: release and the wing levels itself (${pb1.toFixed(1)}°)`);
+  expect(Math.abs(pb1) < 5, `paraglider: release and the wing swings back level (${pb1.toFixed(1)}°)`);
   await tap('KeyP'); await advance(3);
   expect((await flight()).autopilot, 'paraglider: P engages cruise hold');
   await tap('F1'); await advance(0.3);

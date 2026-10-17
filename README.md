@@ -1,2 +1,359 @@
-# Bionic Flight Sim Game Oct 2026
+# Bermuda Skies ✈
 
+A playable 3D flight simulator that runs locally in your browser.
+You fly a pocket **Dornier Alpha Jet**, an **ultralight** or a **powered
+paraglider** over a **real, true-to-scale map of Bermuda** (OpenStreetMap + elevation data, drawn in a cartoon style) — the
+real coastline and reefs, pastel houses with **white roofs** where the real
+buildings stand, woodland and gardens at their real density, and **TXKF**
+modelled from its mapped runway, taxiways, aprons and terminal area. Take off
+from runway 12, foot-launch the paraglider from a south-shore beach, or jump
+straight in already flying.
+
+Built with [Three.js](https://threejs.org/) (core only, no build step), plain
+ES modules, and a tiny local Node static server. **No internet, API keys, or
+external assets needed at runtime** — the baked map lives in `data/` and the
+aircraft and everything drawn on it are procedural. (Place names are deliberately
+not shown.)
+
+## Launch
+
+Requires Node.js 18+ (check with `node -v`).
+
+```bash
+npm install     # one time (installs three + playwright)
+npm start       # serves the game at http://localhost:8123
+```
+
+Then open **http://localhost:8123** in a desktop browser
+(Chrome/Edge recommended; Firefox and Safari should work too).
+
+> Note: `npm install` also installs Playwright as a dev dependency, but the
+> browser it downloads is only needed for the automated smoke test, not for
+> playing the game.
+
+## Aircraft
+
+Pick one on the menu (the choice is remembered; `?aircraft=ultralight` or
+`?aircraft=ppg` in the URL also selects one). All three fly on **one realistic
+6-DoF flight model** with real stick and rudder — they stall, spin and do
+aerobatics (see *Flight model* below).
+
+| | Alpha Jet | Ultralight | Powered paraglider |
+|---|---|---|---|
+| What | Dornier Alpha Jet trainer (5.2 t) | open-air high-wing, 250 kg, 50 hp tractor | ram-air wing + pilot with a 25 hp pusher, 130 kg |
+| Start | TXKF runway 12 · 2,000 ft | TXKF runway 12 · 1,200 ft | south-shore beach (foot launch) · 800 ft |
+| Lift-off | ~125–135 kt after ~600 m | ~35 kt after < 150 m | ~21 kt after ~25 m of running |
+| Cruise / top | ~300 kt / ~535 kt level (AB for more) | ~44 kt / ~58 kt | 24 kt trim, 34 kt on the speed bar |
+| Stall | ~110 kt clean | ~27 kt | full brakes: parachutal, ~1,700 fpm |
+| Glide (idle) | — | ~6 : 1 | ~7.5 : 1 |
+| ← / → | ailerons | ailerons | **brake toggles** (turn; release and it levels itself) |
+| ↑ / ↓ | elevator | elevator | ↓ **both brakes**, ↑ **speed bar** |
+| Q / E | rudder | rudder | **weight shift** |
+| [ / ] | pitch trim | pitch trim | trimmers (fast / slow) |
+| Aerobatics | loops, Immelmann, rolls, split-S, spins | loops (dive to ~70 kt), Immelmann, slow rolls, hammerhead, spins | wingovers, spiral dives, stalls, spins — no loops (the lines go slack) |
+
+### First flight — Alpha Jet (runway start)
+1. Menu → **✈ Take off from TXKF · runway 12**.
+2. **SHIFT + =** for full power. At **~125 KTS** hold **↓** for about half a
+   second and let go — it rotates and flies off. (Holding ↓ longer pulls the
+   stick fully back: you'll scrape the tail.)
+3. **G** gear up, throttle back a little (**-**). The take-off trim keeps it
+   climbing hands-off; trim with **[** / **]** until it holds the attitude you want.
+4. Bank with taps of **← / →**. It's stick and rudder now: the stick springs
+   back when you let go and the jet stays roughly where you put it. Press **F**
+   for **ASSIST** (auto-trim, bank hold, coordinated turns, stall and g
+   protection) if you want it to hold things for you.
+5. Aerobatics: **loop** — 380+ KTS, full power, hold **↓** (~4–7 g), ease off
+   when STALL flashes over the top. **Immelmann** — the same from ~430 KTS, then
+   roll upright at the top. **Aileron roll** — hold → (≈1.7 s per roll).
+   **Spin** — at the stall hold **↓** + **E**; recover with **Q** (opposite
+   rudder) and a dab of **↑**, then pull out of the dive.
+6. Land on **12/30** at 140–160 KTS, gear down (**G**), trim nose-up (**]**)
+   as you slow, flare a little, **B** to brake.
+
+### First flight — ultralight
+1. Pick **Ultralight** → **✈ Take off from TXKF · runway 12**.
+2. **SHIFT + =**; at ~35 KTS hold **↓** briefly — it lifts off.
+3. Trim (**[ / ]**) for the speed you want; the throttle sets climb or descent
+   (~60 % holds level at ~44 KTS).
+4. Turns: bank with ← / →, a little **E / Q** rudder in the same direction
+   keeps them coordinated. Without ASSIST it slowly steepens (spiral) — level it.
+5. Loops: dive to ~70 KTS, full power, hold ↓. It spins too (full ↓ + rudder
+   at the stall) and recovers almost at once with opposite rudder.
+6. Land at 35–45 KTS with a little power, flare with ↓ just above the
+   ground, **B** brakes.
+
+### First flight — powered paraglider
+1. Pick **Paraglider** → **🪂 Launch from the beach · south shore**.
+2. **SHIFT + =** and run: the wing lifts you off at ~21 KTS.
+3. You hang under the wing on lines and swing like a pendulum. Hold **← / →**
+   to turn (a held key gives about 2/3 toggle, a ~25–35° bank); let go and the
+   wing swings back level. **Q / E** shift your weight.
+4. **↑** = speed bar (~34 KTS), **↓** = both brakes (slower; all the way = a
+   full stall). ~1/3 throttle holds level; **P** = cruise hold.
+5. Play: **wingovers** — alternate ← / → in time with the swing (overdo it and
+   the lines go slack: the wing collapses, then re-inflates); **spiral dive** —
+   hold a toggle and lean in, let go to come out; **spin** — ↓ and a toggle
+   together.
+6. Land: idle, glide in along the beach, flare with **↓** at ~5 ft.
+
+### Airborne start
+Menu → **☁ Start in flight** drops you in trimmed level flight over the ocean
+near the island if you just want to fly immediately.
+
+## Controls — DOS *F-15 Strike Eagle III* style
+
+The arrow keys are the joystick, as in the old DOS sims: **↑ pushes the stick
+forward (nose down), ↓ pulls it back (nose up)**. It's a *keyboard joystick*:
+holding a key moves the stick smoothly towards full deflection (a tap is a
+small input, a held key is a big one) and letting go springs it back to the
+centre (= your trim). If you'd rather have ↑ = climb, tick **Invert pitch** on
+the menu or press **I** in flight (saved in your browser).
+
+| Key | Action |
+|---|---|
+| **↑ / ↓** | Stick forward / back (paraglider: speed bar / both brakes) |
+| **← / →** | Stick left / right — ailerons (paraglider: brake toggles); steer on the ground |
+| **Q / E** | Rudder left / right (paraglider: weight shift) |
+| **[** / **]** · **SHIFT ↑ / ↓** | Trim nose down / up (paraglider: trimmers fast / slow) |
+| **F** | **ASSIST** on / off: auto-trim, bank hold, turn coordination, stall + g protection (off by default) |
+| **=** / **-** | Throttle up / down 10 % (hold to keep moving) |
+| **SHIFT =** / **SHIFT -** | Max / min power |
+| **A** | Afterburner on/off (lights at full power) |
+| **P** | Autopilot — wings level + altitude hold (light aircraft: + auto-throttle); any stick input disconnects it |
+| **G** | Landing gear (locked while on the ground); flaps follow the gear |
+| **B** | Brakes on/off — wheel brakes on the ground, airbrake in the air (SPACE = hold brakes) |
+| **F1** · **F2** · **F3** · **F5** · **F6** | Cockpit · full HUD · rear · chase · side view (Mac: may need **fn**) |
+| **V** | Toggle cockpit / chase |
+| **Z / X** | Zoom in / out |
+| **H** / **SHIFT H** | HUD brighter / dimmer |
+| **D** | HUD declutter (full → declutter → minimal) |
+| **SHIFT T** / **T** | Accelerated time 2× → 4× → 8× / normal time |
+| **ESC** or **ALT P** | Pause / resume |
+| **ALT Q** | Quit to the menu |
+| **R** | Restart the current run |
+| **M** | Mute / unmute engine audio |
+| **?** | Toggle on-screen help |
+| **I** | Invert pitch (↑ = climb) |
+
+Cockpit HUD (F1 / F2): conformal pitch ladder, flight-path marker, heading
+tape, speed and altitude tapes with a **trim scale**, bank scale, G / Mach /
+AoA, TRIM, throttle, gear, brakes, ASSIST / autopilot, vertical speed and radar
+altitude, plus **STALL / SPIN / OVER G / PULL UP / WATER** warnings (paraglider:
+brake positions, speed bar and **COLLAPSE L / R**). The external views show the
+same in a compact strip. The jet's and ultralight's ailerons, flaps, elevators
+and rudders move on the 3D models; the paraglider's trailing edge pulls down
+with the brakes and a collapsed side folds under.
+
+## Flight model (`js/flightModel.js` + `js/airframes.js`)
+
+One 6-DoF rigid-body engine flies all three aircraft; each aircraft is an
+**airframe description** (mass, inertia, wing / tail / fin strips, controls,
+engine, wheels or feet) in `js/airframes.js`, written in the 3D model's own
+coordinates so surfaces and wheels line up with what you see.
+
+- **Integration:** quaternion attitude, forces and moments through the inertia
+  tensor, 400 Hz fixed sub-steps (time compression just runs more of them).
+- **Aerodynamics — strip theory:** every wing, tail and fin is cut into strips;
+  each strip gets its own airflow (including the aircraft's rotation, so roll /
+  pitch / yaw damping and adverse yaw come out naturally), sweep, dihedral,
+  incidence, its own lift / drag over the full 0–360° range, flow separation
+  with lag (so stalls break and re-attach with hysteresis), post-stall
+  centre-of-pressure shift, downwash on the tail (with the wing-to-tail delay),
+  tail / fin blanking in the stalled wing's wake, ground effect, propeller
+  slipstream over the tail, fuselage cross-flow drag, gear / airbrake drag.
+- **Stalls and spins:** a wing that stalls first drops; with pro-spin controls a
+  stalled wing autorotates. Strips with steady post-stall data can't make that
+  rotation on their own (wind tunnels measure it on a rotary balance), so a
+  "stalled-wing autorotation" moment, scaled by how much of the wing is
+  separated, feeds the rotation up to each aircraft's spin rate. Inertia
+  coupling then sets the spin's attitude. Jet: ~100°/s, ~48° AoA, ~12,000 fpm,
+  out in ~1.5 turns with opposite rudder + stick forward (hands-off it keeps
+  going as a steep spin, as many jets do). Ultralight: ~117°/s, recovers at once.
+- **Controls:** stick → expo → **artificial feel** (above ~175 kt the jet's full
+  stick is ~8 g, not 15) + trim → actuator rate → surfaces. The jet has a small
+  yaw damper. **ASSIST** (F) adds auto-trim, bank hold, turn coordination and
+  AoA / g protection. **Autopilot** (P): wings level + altitude hold (+ auto-
+  throttle on the light aircraft).
+- **Paraglider:** two bodies — canopy and pilot — joined by four tension-only
+  line springs (A and rear lines on each side). The speed bar shortens the A
+  lines, the trimmers the rears; brakes pull the trailing edge down (mostly
+  drag, some camber); weight shift moves the pilot's weight. The pilot swings
+  under the wing; the arched canopy makes it laterally stable and turns it into
+  the braked side. Cells **collapse** when their riser goes slack (negative g
+  at the top of an over-driven wingover) or the air hits them from above or
+  behind, and re-inflate when loaded again. On the ground the pilot holds the
+  wing overhead while running.
+- **Ground:** spring-damper wheels / feet / skids with braking and nose-wheel
+  steering; crash rules for hard landings, gear-up and wingtip / nose strikes,
+  terrain and the sea. Wheels and feet stand on the rendered ground
+  (`meshHeight`). The paraglider's launch site is found on the baked map: the
+  longest flat run of beach with the sea alongside (`World.computeBeachStart`).
+- **Not modelled yet:** compressibility (transonic drag rise, Mach tuck) and
+  air density / thrust changes with altitude — everything flies at sea-level
+  density. Planned for later.
+
+## The map
+
+Everything on the ground comes from real data, baked once into `data/`:
+
+| Layer | Source | Resolution |
+|---|---|---|
+| Coastline / land-sea mask, land cover (woods, scrub, grass, golf, wetland, beaches, rock, urban) | OpenStreetMap | 6 m |
+| Roads: ~5,700 ways, ~790 km, class / width / bridge / one-way / surface | OpenStreetMap | vector centre-lines (plus a 6 m coverage grid used for tree placement) |
+| Buildings (~21,000 footprints, pastel walls + white roofs) | OpenStreetMap | footprint-accurate |
+| Land elevation | Terrain Tiles (SRTM-class) | 24 m |
+| Reef / sea depth (turquoise shallows → deep blue) | Terrain Tiles | 100 m |
+| TXKF runway 12/30, thresholds, stopways, taxiways, aprons, lights, tower | OpenStreetMap | metres |
+
+**Roads are real 3D scenery**, not painted on the ground: every road way is built into a ribbon of geometry draped
+over the terrain — asphalt (shade by road class, with a little wear variation) or dirt for tracks, kerb / verge
+strips beside the paved roads, dashed centre lines on two-way roads and solid edge lines on the main roads (left out
+near junctions), higher road classes sitting just above the minor roads that join them, raised decks with parapets and
+piers wherever a road crosses water (the Causeway, Somerset Bridge, jetties), and street lights along the main roads.
+Roads on TXKF's own pavement are skipped (the airport draws its own). 3D roads are drawn within about 6.5 km of the
+camera; the ground texture keeps a faint worn-ground hint of each road beyond that. If `data/roads.bin.gz` is missing
+(older data folder) the game falls back to the old painted roads — run `npm run bake` to get the vector layer.
+
+Map origin is the middle of the runway. Trees are scattered from land-cover
+class (dense on wooded land, light garden planting among houses) and thin out
+beyond ~4 km. The default data is already in `data/`, so `npm start` just works.
+
+```bash
+npm run bake                 # re-download OpenStreetMap + elevation and re-bake (needs internet, a few minutes)
+npm run bake -- --refresh    # ignore the cached download and fetch fresh
+node tools/bake.mjs --from FILE.json.gz   # bake from a saved raw bundle
+```
+
+Slow machine? Open **http://localhost:8123/?lowq** for a light mode with far
+fewer trees and palms (the full-density map draws ~350,000 trees and 21,000
+buildings, which wants a real GPU).
+
+Caveats: the public elevation data smooths the hills (the highest ground reads
+~50 m rather than ~79 m); vegetation density comes from OSM tags plus a default
+garden density, so it is a faithful *impression* rather than a tree survey.
+Map data © OpenStreetMap contributors (ODbL) — see `data/ATTRIBUTION.txt`.
+
+## Tests
+
+```bash
+npm test                 # 142 headless tests (below)
+npm start &              # then, in another terminal:
+node test/smoke.mjs      # browser flight test via Playwright (needs: npx playwright install chromium)
+SHOTS=/tmp/bermuda-shots node test/smoke.mjs   # …and save screenshots
+node test/pilot.mjs jet loop   # fly one manoeuvre and print what happened (jet / ultralight / ppg;
+                               # loop, immelmann, roll, splitS, stall, spin, hammerhead, wingover, spiral, fullstall, ppgspin)
+```
+
+- `test/flight.test.mjs` — Alpha Jet: trim, stall, flaps, top speed, control
+  senses, roll rate, trim keys, ASSIST, artificial feel, autopilot, airbrake /
+  afterburner, take-off, landing, crash rules, keyboard taps (35).
+- `test/light.test.mjs` — ultralight and paraglider: take-off / launch,
+  cruise, climb, glide, controls, landings, crash rules, autopilot / cruise
+  hold, paraglider brakes / speed bar / turns / pendulum / collapse and
+  re-inflation (43).
+- `test/aerobatics.test.mjs` — a scripted test pilot (`test/pilot.mjs`) flies
+  every manoeuvre using only the stick, rudder and throttle: jet loop,
+  Immelmann, rolls, split-S, stall, left / right spins; ultralight loop,
+  Immelmann, roll, hammerhead, stall, spin; paraglider wingovers, spiral dive,
+  full stall, spin, and no loops. Then loops and a spin flown through the
+  keyboard joystick, as a player would (35).
+- `test/map.test.mjs` — the real Bermuda map, roads, and all three aircraft at
+  their real start points: standing on the ground, taking off, air starts (29).
+
+The smoke test flies the real game through the real keyboard path: jet
+take-off, gear, bank, trim keys, ASSIST, cockpit / HUD cameras, autopilot,
+pause, restart; ultralight take-off, bank, cockpit; paraglider beach launch,
+toggle turn that swings back level, cruise hold, pilot view. Headless software
+WebGL renders at only a few fps, so it drives game time with
+`window.__bs.advance(seconds)` — the same input → physics → camera → HUD
+update as a real frame, at a fixed step.
+
+## What was verified (and what wasn't)
+
+- **2026-10-17 flight-model refresh (all three aircraft):** `npm test` 142/142
+  and the browser smoke test (zero console errors); screenshots reviewed (jet
+  take-off / climb / HUD, control surfaces, ultralight, paraglider climb-out,
+  brake turn and a collapsed side). Not yet flown by a human — the feel of the
+  keyboard stick, trim and ASSIST in real time is the thing to try first.
+
+- **Verified automatically — 2026-10-16 aircraft update (ultralight + paraglider):**
+  - `npm test` **113/113** (55 jet + 58 light-aircraft tests): lift-off speeds
+    and ground runs, trim speeds, level-flight power, climb rates, glide
+    ratios, stick = speed, roll hold (ultralight) and self-levelling turns
+    (paraglider), stall in a loaded low-speed turn and hands-off recovery,
+    flared landings, hard-landing and splashdown rules, autopilot / cruise
+    hold, plus real-map checks (beach launch site, launch from it and climb
+    out, ultralight takeoff from runway 12, feet / wheels on the rendered ground).
+  - Browser smoke test: all jet checks unchanged + 17 new ultralight /
+    paraglider checks, zero console errors; screenshots reviewed (menu picker,
+    ultralight chase / side / cockpit panel, paraglider standing, running,
+    climbing out over the south shore, turning, pilot view, side view).
+- **Verified automatically** (previous build):
+  - `node --check` clean on all game modules.
+  - **49/49** unit tests (flight model + baked-map sanity) (takeoff, cruise trim, stall +
+    recovery, gentle/hard/gear-up/water landing rules, turning, terrain
+    sanity, plus the 2026-10-14 control fixes: pitch sign, roll + bank hold
+    right after takeoff, roll-out from a steep low-speed bank, symmetric
+    roll, 360° roll, inverted hands-off, autopilot, airbrake, afterburner).
+  - Browser smoke test (headless Chromium, real key events, DOS controls):
+    17/17 checks, zero console errors; cockpit camera verified locked to the
+    airframe attitude; cockpit/HUD screenshots reviewed (ladder horizon on
+    the real horizon in left and right banks).
+  - Roll control (2026-10-14): a 0.4 s tap gives a ~30° bank that holds
+    within 0.2° over 4 s hands-off; the opposite key rolls out of a 66° bank
+    at 72 m/s in about a second; a 3.6 s hold flies a full 360° roll and
+    ends near wings level with < 200 ft lost; inverted hands-off holds
+    altitude within ~100 ft; the autopilot levels the wings in ~2 s and holds
+    altitude within ±100 ft. Wings-level pitch / trim behaviour is unchanged
+    (identical numbers to the previous build).
+  - Landing approach-speed sweep: 138/144/150/165/171/175 KTS all touch
+    down clean with the auto-trim float technique (worst sink 5.8 m/s at
+    138 KTS vs the 7 m/s crash limit) — re-run 2026-10-14, unchanged.
+  - Performance runs: dry full throttle → M 0.92 level at 60 s;
+    afterburner → M 1.08, altitude stable.
+  - A headless-Chromium smoke test runs the full menu → takeoff → climb →
+    bank → cockpit view → pause/resume → restart flow with **zero console
+    errors**, and screenshots of that run were visually reviewed (menu,
+    jet on runway, takeoff roll, climb, cockpit instruments, restart).
+- **Not verified by a human play session**: the feel of the controls in real
+  time, actual audio output (sound is generated procedurally in the browser
+  and only starts after the first click/key — untestable headlessly), and
+  long-session performance on a real GPU (headless CPU/SwiftShader rendering
+  hit ~28 fps; a laptop GPU should be comfortably smoother).
+
+## Project layout
+
+```
+index.html      page shell, menu/pause/crash/help overlays, importmap
+styles.css      UI styling
+server.js       tiny static file server (port 8123)
+js/math3d.js    pure vector/quaternion math (no three dependency)
+js/flightModel.js  the 6-DoF flight model for all three aircraft (pure JS, Node-testable)
+js/airframes.js    Alpha Jet / ultralight / paraglider airframe descriptions (all tuning lives here)
+js/controls.js     keyboard joystick + key mapping (shared by the game and the tests)
+js/world.js     loads the baked map (land cover, roads, elevation, bathymetry, buildings)
+js/terrain.js   terrain chunks + land texture from the map, runway frame, physics height, blob shadow
+js/aircraft.js  aircraft registry: model, visual, starts, camera, HUD scales, sound, hints, crash text
+js/jet.js       procedural jet (body, gear, cockpit)
+js/lightModel.js   (old ultralight / paraglider model — no longer used, kept for reference)
+js/ultralight.js   procedural ultralight (wing, pod, prop, tail, gear, cockpit panel)
+js/paraglider.js   procedural powered paraglider (arched canopy, lines, pilot, paramotor)
+js/scenery.js   sky/ocean shaders, clouds, TXKF airport, buildings (white roofs), trees, palms, landmarks
+js/roads.js     3D road network: draped asphalt ribbons, kerbs, lane markings, bridges, street lights
+tools/bake.mjs  one-off map download + bake (npm run bake) → data/
+tools/bake-lib.mjs  the baking pipeline (OSM + elevation → compact layers)
+data/           baked map (bermuda.json + *.bin.gz), ATTRIBUTION.txt
+js/hud.js       HUD canvas overlay + 3D cockpit gauge panel
+js/audio.js     procedural engine/wind/crash audio
+js/input.js     keyboard input
+js/ui.js        menu/crash/pause/help overlay logic
+js/main.js      game loop, state machine, cameras
+test/flight.test.mjs  Alpha Jet flight-model tests
+test/light.test.mjs   ultralight + paraglider flight-model tests
+test/aerobatics.test.mjs  loops, Immelmann, rolls, spins… for all three aircraft
+test/map.test.mjs     real-map, roads and start-point tests
+test/pilot.mjs        scripted test pilot (manoeuvres through the stick / rudder / throttle only)
+test/keys.mjs         headless keyboard pilot (the game's key mapping + keyboard joystick)
+test/smoke.mjs        Playwright browser smoke test
+```

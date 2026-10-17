@@ -9,8 +9,10 @@ const GAME_KEYS = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyQ', 'KeyE',
   // throttle / afterburner
   'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract', 'KeyA',
-  // systems
-  'KeyG', 'KeyB', 'Space', 'KeyP', 'KeyI',
+  // systems: gear, brakes, autopilot, invert pitch, ASSIST, trim
+  'KeyG', 'KeyB', 'Space', 'KeyP', 'KeyI', 'KeyF', 'BracketLeft', 'BracketRight',
+  // SHIFT is tracked as held (SHIFT + ↑ / ↓ trims)
+  'ShiftLeft', 'ShiftRight',
   // simulation
   'Escape', 'KeyT', 'KeyR', 'KeyM',
   // views + zoom

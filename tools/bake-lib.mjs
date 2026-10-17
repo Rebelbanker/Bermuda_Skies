@@ -7,6 +7,8 @@
 //   hgt      Int16   land elevation, centimetres, per 24 m cell
 //   bathy    Uint8   sea depth, metres, per 100 m cell (wide area around the island)
 //   buildings Float32 x7 [cx, cz, w, d, rot, height, type] per building
+//   roads    Float32 vector road network: per way [nPts, kind, width, flags, x0, z0, x1, z1, ...]
+//            kind: ROAD_KIND (0 primary … 6 track); flags: bit0 bridge, bit1 one-way, bit2 unpaved
 // plus a JSON with the projection, grid specs, TXKF airport layout and landmarks.
 //
 // Map data © OpenStreetMap contributors (ODbL). Elevation: Mapzen/AWS Terrain Tiles.
@@ -300,21 +302,48 @@ export function parseLandcover(ways, rels, proj) {
 }
 
 const HW_WIDTH = {
-  motorway: 10, trunk: 10, primary: 9, secondary: 8, tertiary: 7, unclassified: 6, residential: 5.5,
-  living_street: 5, road: 5, service: 3.5, track: 3,
-  motorway_link: 7, trunk_link: 7, primary_link: 7, secondary_link: 6.5, tertiary_link: 6,
+  motorway: 9, trunk: 9, primary: 8, secondary: 7, tertiary: 6.2, unclassified: 5.5, residential: 5,
+  living_street: 4.5, road: 5, service: 3.2, track: 2.6,
+  motorway_link: 6, trunk_link: 6, primary_link: 6, secondary_link: 5.6, tertiary_link: 5.2,
 };
+// 0 primary · 1 secondary · 2 tertiary · 3 unclassified · 4 residential · 5 service · 6 track / unpaved
+export const ROAD_KIND = {
+  motorway: 0, trunk: 0, primary: 0, motorway_link: 0, trunk_link: 0, primary_link: 0,
+  secondary: 1, secondary_link: 1, tertiary: 2, tertiary_link: 2, unclassified: 3, road: 3,
+  residential: 4, living_street: 4, service: 5, track: 6,
+};
+const UNPAVED = new Set(['unpaved', 'dirt', 'ground', 'gravel', 'fine_gravel', 'grass', 'grass_paver', 'sand', 'earth', 'mud']);
 
 export function parseRoads(ways, proj) {
   const seen = new Set(), out = [];
   for (const e of ways) {
     if (e.type !== 'way' || !e.geometry || seen.has(e.id)) continue;
     seen.add(e.id);
-    const w = HW_WIDTH[(e.tags || {}).highway];
+    const t = e.tags || {};
+    let w = HW_WIDTH[t.highway];
     if (!w) continue;
-    out.push({ w, pts: pts(e.geometry, proj) });
+    if (t.tunnel === 'yes' || t.tunnel === 'building_passage' || t.covered === 'yes') continue;   // not visible from the air
+    const oneway = t.oneway === 'yes' || t.oneway === '-1' || t.junction === 'roundabout';
+    if (oneway && w > 4) w *= 0.88;
+    const unpaved = UNPAVED.has(t.surface) || (t.highway === 'track' && !t.surface) ? 1 : 0;
+    const bridge = t.bridge && t.bridge !== 'no' ? 1 : 0;
+    const kind = unpaved && ROAD_KIND[t.highway] === 5 ? 6 : ROAD_KIND[t.highway];
+    out.push({ w, kind, flags: bridge | (oneway ? 2 : 0) | (unpaved ? 4 : 0), pts: pts(e.geometry, proj) });
   }
   return out;
+}
+
+/** Pack parsed roads into one Float32Array: [nPts, kind, width, flags, x, z, x, z, …] per way. */
+export function packRoads(roads) {
+  let n = 0;
+  for (const r of roads) n += 4 + r.pts.length * 2;
+  const a = new Float32Array(n);
+  let o = 0;
+  for (const r of roads) {
+    a[o++] = r.pts.length; a[o++] = r.kind; a[o++] = r.w; a[o++] = r.flags;
+    for (const [x, z] of r.pts) { a[o++] = x; a[o++] = z; }
+  }
+  return a;
 }
 
 // building type codes
@@ -542,7 +571,8 @@ export function bakeWorld(raw, dem, opts = {}) {
   const road = new Uint8Array(W * H);
   const roads = parseRoads(raw.roads, proj);
   for (const r of roads) paintRoad(road, W, H, toPx(r.pts), Math.max(0.5, r.w / res / 2));
-  log(`roads: ${roads.length} ways`);
+  const roadVec = packRoads(roads);
+  log(`roads: ${roads.length} ways, ${(roadVec.length * 4 / 1024).toFixed(0)} KB vector layer`);
 
   // --- buildings -----------------------------------------------------------
   const bl = parseBuildings(raw.buildings, proj);
@@ -656,7 +686,7 @@ export function bakeWorld(raw, dem, opts = {}) {
     buildings: bl.length,
     airport: { ...ap, runway: runway ? { ...runway, rawPts: ap.runway.pts } : null, boundary: ap.boundary },
     landmarks,
-    stats: { landKm2: +(landPx * res * res / 1e6).toFixed(2), classKm2: stats, roads: roads.length, buildings: bl.length },
+    stats: { landKm2: +(landPx * res * res / 1e6).toFixed(2), classKm2: stats, roads: roads.length, roadKm: +(roads.reduce((a, r) => a + r.pts.reduce((l, p, i) => i ? l + Math.hypot(p[0] - r.pts[i - 1][0], p[1] - r.pts[i - 1][1]) : 0, 0), 0) / 1000).toFixed(1), buildings: bl.length },
   };
-  return { meta, layers: { cls, road, hgt, bathy, buildings } };
+  return { meta, layers: { cls, road, roads: roadVec, hgt, bathy, buildings } };
 }
