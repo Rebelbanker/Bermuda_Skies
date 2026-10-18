@@ -1,4 +1,4 @@
-// Aerobatics tests for all three aircraft — run with: npm test  (node test/aerobatics.test.mjs).
+// Aerobatics tests for all four aircraft — run with: npm test  (node test/aerobatics.test.mjs).
 // The scripted test pilot (test/pilot.mjs) flies each manoeuvre through the player's own stick,
 // rudder and throttle inputs only; then a few are flown again through the keyboard joystick
 // (test/keys.mjs), the way a player with arrow keys would fly them.
@@ -53,6 +53,35 @@ console.log('aerobatics tests');
   check('jet spin: opposite rudder + stick forward recovers within 2.5 turns', r.recovered && r.recoveryTurns < 2.5, `${r.recoveryTurns.toFixed(1)} turns`);
   const l = P.spin(P.airStart('jet', 75, 3000), { dir: -1 });
   check('jet spin: left spin recovers the same way', l.recovered && Math.abs(l.spinRate - r.spinRate) < 15, `${f0(l.spinRate)}°/s`);
+}
+
+// ================================================== LIGHTNING F6 (heavy, fast, thin air at the top)
+{
+  const r = P.loop(P.airStart('lightning', 230, 3000), { entryKt: 550 });
+  check('lightning loop: 550 kt, round without stalling, back on heading (±10°) and near height (±1,500 ft)', r.ok && !r.stalled && Math.abs(r.headingChange) < 10 && Math.abs(r.altChangeFt) < 1500, `top ${f0(r.topKt)} kt ${f0(r.headingChange)}° ${f0(r.altChangeFt)} ft`);
+  check('lightning loop: carries speed over the top (> 250 kt, it is a heavy delta)', r.topKt > 250, `${f0(r.topKt)} kt`);
+  const s = P.loop(P.airStart('lightning', 230, 3000), { entryKt: 450 });
+  check('lightning loop: from 450 kt with a gentle 4 g pull she runs out of speed over the top (the challenge)', !s.ok || s.stalled || s.altChangeFt < -1500, `ok ${s.ok} stalled ${s.stalled} ${f0(s.altChangeFt)} ft`);
+}
+{
+  const r = P.immelmann(P.airStart('lightning', 230, 3000), { entryKt: 500 });
+  check('lightning Immelmann: upright on the reverse heading, gaining thousands of feet', r.ok && Math.abs(Math.abs(r.headingChange) - 180) < 15 && Math.abs(r.finalBank) < 10 && r.altChangeFt > 4000, `${f0(r.headingChange)}° bank ${f0(r.finalBank)}° ${f0(r.altChangeFt)} ft`);
+}
+{
+  const r = P.aileronRoll(P.airStart('lightning', 230, 3000), { entryKt: 350 });
+  check('lightning aileron roll: 360° in 1.2-2.4 s', r.ok && r.rollTime > 1.2 && r.rollTime < 2.4, `${r.rollTime.toFixed(2)} s`);
+  const l = P.aileronRoll(P.airStart('lightning', 230, 3000), { entryKt: 350, dir: -1 });
+  check('lightning aileron roll: same to the left', l.ok && Math.abs(l.rollTime - r.rollTime) < 0.2, `${l.rollTime.toFixed(2)} s`);
+}
+{
+  const r = P.stall(P.airStart('lightning', 90, 3000));
+  check('lightning stall: power-off clean stall at 120-150 kt', r.stallKt > 120 && r.stallKt < 150, `${f0(r.stallKt)} kt`);
+  check('lightning stall: recovers, but it costs height (1,000-4,000 ft)', r.recovered && r.lostAfterBreakFt > 1000 && r.lostAfterBreakFt < 4000, `${f0(r.lostAfterBreakFt)} ft`);
+}
+{
+  const r = P.spin(P.airStart('lightning', 90, 15000), { dir: 1 });
+  check('lightning spin: full back stick + rudder at the stall autorotates (slow, > 4.5 s a turn)', r.entered && r.spinRate > 40 && r.secsPerTurn > 4.5, `${f0(r.spinRate)}°/s ${r.secsPerTurn.toFixed(1)} s/turn`);
+  check('lightning spin: opposite rudder + stick forward recovers within 3.5 turns', r.recovered && r.recoveryTurns < 3.5, `${r.recoveryTurns.toFixed(1)} turns`);
 }
 
 // ================================================== ULTRALIGHT

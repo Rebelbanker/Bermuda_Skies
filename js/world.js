@@ -21,6 +21,10 @@ export class World {
     this.B = meta.bathy;
     this.nBuildings = this.buildings.length / 7;
     this.occ = null;
+    // Real survey layers (optional, see tools/real/README.md): depth from the 5 m contours, reef / seagrass maps, satellite colour.
+    this.nav = layers.navaids || null;      // real nav aids, wrecks, moorings, ferry routes (data/navaids.json)
+    this.real = (meta.real && layers.sbDepth && layers.sbBenthic && layers.wcolor)
+      ? { ...meta.real, depth: layers.sbDepth, benthic: layers.sbBenthic, color: layers.wcolor } : null;
   }
 
   // ---- land cover -------------------------------------------------------------
@@ -170,10 +174,11 @@ export class World {
 
 // ------------------------------------------------------------------ loading
 const FILES = ['cls', 'road', 'hgt', 'bathy', 'buildings'];
-const OPTIONAL = ['roads'];            // older data/ folders without the vector road layer still load (roads then stay painted)
+const OPTIONAL = ['roads', 'sbDepth', 'sbBenthic', 'wcolor'];            // older data/ folders without the vector road layer still load (roads then stay painted)
 
 function typed(name, ab) {
   if (name === 'hgt') return new Int16Array(ab);
+  if (name === 'sbDepth') return new Uint16Array(ab);
   if (name === 'buildings' || name === 'roads') return new Float32Array(ab);
   return new Uint8Array(ab);
 }
@@ -195,6 +200,10 @@ export async function loadWorldBrowser(base = './data/') {
       if (r.ok) layers[name] = typed(name, await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
     } catch { /* optional layer missing */ }
   }
+  try {
+    const r = await fetch(base + 'navaids.json');
+    if (r.ok) layers.navaids = await r.json();
+  } catch { /* optional layer missing */ }
   return new World(meta, layers);
 }
 
@@ -214,5 +223,6 @@ export async function loadWorldNode(dir) {
       layers[name] = typed(name, buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     } catch { /* optional layer missing */ }
   }
+  try { layers.navaids = JSON.parse(await fs.readFile(path.join(dir, 'navaids.json'), 'utf8')); } catch { /* optional layer missing */ }
   return new World(meta, layers);
 }

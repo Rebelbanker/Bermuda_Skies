@@ -109,7 +109,7 @@ const { AIRCRAFT } = await import('../js/aircraft.js');
   check('map: found a beach launch site', !!b && world.classAt(b.x, b.z) === CLS.BEACH, JSON.stringify(b));
   if (b) check('map: launch run of >= 45 m of clear, flat sand', b.clear >= 45, `clear=${b.clear}`);
 }
-for (const id of ['jet', 'ultralight', 'ppg']) {
+for (const id of ['jet', 'lightning', 'ultralight', 'ppg']) {
   const def = AIRCRAFT[id];
   const g = def.starts().ground;
   const m = def.makeModel();
@@ -156,7 +156,7 @@ for (const id of ['ultralight', 'ppg']) {
   for (let d = 100; d <= 2500; d += 100) if (world.classAt(a.x + Math.sin(hd) * d, a.z - Math.cos(hd) * d) !== CLS.SEA) { landAhead = true; break; }
   check(`map: ${id} air start has the island within 2.5 km ahead`, landAhead);
 }
-for (const id of ['jet', 'ultralight', 'ppg']) {
+for (const id of ['jet', 'lightning', 'ultralight', 'ppg']) {
   const m = AIRCRAFT[id].makeModel();
   m.reset(AIRCRAFT[id].starts().air);
   const h0 = m.state.pos.y;

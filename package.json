@@ -1,10 +1,10 @@
 {
   "name": "bermuda-skies",
   "version": "1.0.0",
-  "description": "Browser-based 3D flight sim over a stylized Bermuda: Alpha Jet, ultralight and powered paraglider",
+  "description": "Browser-based 3D flight sim over a stylized Bermuda: Alpha Jet, BAC Lightning, ultralight and powered paraglider",
   "main": "index.js",
   "scripts": {
-    "test": "node test/flight.test.mjs && node test/light.test.mjs && node test/aerobatics.test.mjs && node test/map.test.mjs",
+    "test": "node test/flight.test.mjs && node test/lightning.test.mjs && node test/light.test.mjs && node test/aerobatics.test.mjs && node test/map.test.mjs && node test/water.test.mjs",
     "start": "node server.js",
     "bake": "node tools/bake.mjs"
   },

@@ -88,5 +88,5 @@ export class UI {
   }
 
   setTopRight(text) { this.el.topRight.textContent = text; }
-  setFps(n) { this.el.fps.textContent = `${n} fps`; }
+  setFps(n, extra = '') { this.el.fps.textContent = extra ? `${n} fps · ${extra}` : `${n} fps`; }
 }

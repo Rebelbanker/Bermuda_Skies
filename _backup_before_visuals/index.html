@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Bermuda Skies — Flight Sim</title>
+<link rel="stylesheet" href="./styles.css" />
+<script type="importmap">
+{
+  "imports": {
+    "three": "./node_modules/three/build/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<div id="game"></div>
+<canvas id="hud"></canvas>
+
+<div id="topbar">
+  <span id="fps">— fps</span>
+  <span class="dot">·</span>
+  <span id="topRight">BERMUDA SKIES</span>
+</div>
+
+<!-- ============ main menu ============ -->
+<div id="menu" class="overlay">
+  <div class="panel menu-panel">
+    <h1>BERMUDA SKIES</h1>
+    <p class="subtitle">A pocket flight sim over a stylized, true-to-scale map of Bermuda — pastel houses, white roofs &amp; turquoise water</p>
+    <div class="ac-pick" role="radiogroup" aria-label="Choose your aircraft">
+      <button class="ac-card" data-aircraft="jet" role="radio">
+        <svg viewBox="0 0 48 30" aria-hidden="true"><path d="M24 1.5 L26.6 11 L45 17.5 L45 20.5 L26.6 18.6 L25.8 24.6 L31 27 L31 28.5 L17 28.5 L17 27 L22.2 24.6 L21.4 18.6 L3 20.5 L3 17.5 L21.4 11 Z" fill="currentColor"/></svg>
+        <span class="ac-name">Alpha Jet</span><span class="ac-sub">jet trainer</span>
+      </button>
+      <button class="ac-card" data-aircraft="ultralight" role="radio">
+        <svg viewBox="0 0 48 30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 8 H43"/><path d="M14 9 L19 19 M33 9 L22 19"/><ellipse cx="17" cy="19" rx="6" ry="4" fill="currentColor" stroke="none"/><path d="M22 18 L41 15 M41 15 L42 9"/><path d="M10 19 V22 M15 23 V26 M21 23 V26"/><circle cx="15" cy="26.5" r="1.6" fill="currentColor"/><circle cx="21" cy="26.5" r="1.6" fill="currentColor"/><path d="M9.5 15 V23"/></svg>
+        <span class="ac-name">Ultralight</span><span class="ac-sub">low &amp; slow</span>
+      </button>
+      <button class="ac-card" data-aircraft="ppg" role="radio">
+        <svg viewBox="0 0 48 30" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M5 12 Q24 -1 43 12" stroke-width="4"/><path d="M7 12 L23 24 M15 7 L23 24 M33 7 L25 24 M41 12 L25 24" stroke-width="0.9"/><circle cx="24" cy="25" r="2.6" fill="currentColor" stroke="none"/><circle cx="28.5" cy="25.5" r="3.3" stroke-width="1.3"/></svg>
+        <span class="ac-name">Paraglider</span><span class="ac-sub">powered · sightseeing</span>
+      </button>
+    </div>
+    <p id="acBlurb" class="ac-blurb"></p>
+    <div class="btn-col">
+      <button id="btnRunway" class="btn primary">✈ Take off from TXKF · runway 12</button>
+      <button id="btnAir" class="btn">☁ Start in flight · 2,000 ft</button>
+    </div>
+    <label class="opt"><input type="checkbox" id="optInvert" /> Invert pitch (↑ = climb, like a game pad) — or press <b>I</b> in flight</label>
+    <div class="controls">
+      <div class="controls-title">CONTROLS · DOS F-15 STRIKE EAGLE III STYLE</div>
+      <div class="ctl-grid">
+        <span><b>↑ / ↓</b></span><span>Stick forward / back (nose <span data-pitch-up>dive</span> / <span data-pitch-down>climb</span>) — hold for more, it springs back to the trim when you let go</span>
+        <span><b>← / →</b></span><span>Stick left / right (roll) · paraglider: brake toggles</span>
+        <span><b>[</b> / <b>]</b> · <b>SHIFT ↑ / ↓</b></span><span>Trim nose down / up (paraglider: trimmers fast / slow)</span>
+        <span><b>F</b></span><span>ASSIST on / off — auto-trim, bank hold, coordinated turns, stall &amp; g protection (starts off: raw stick and rudder)</span>
+        <span><b>=</b> / <b>-</b></span><span>Throttle up / down (hold to keep moving)</span>
+        <span><b>SHIFT =</b> / <b>SHIFT -</b></span><span>Max / min power</span>
+        <span><b>A</b></span><span>Afterburner (jet; lights at full power)</span>
+        <span><b>P</b></span><span>Autopilot — wings level, altitude hold (light aircraft: + auto-throttle)</span>
+        <span><b>G</b> · <b>B</b></span><span>Landing gear (jet) · Brakes (wheels / airbrake)</span>
+        <span><b>Q / E</b></span><span>Rudder (also ← / → steer on the ground) · paraglider: weight shift</span>
+        <span><b>F1 F2 F3 F5 F6</b> · <b>V</b></span><span>Cockpit · HUD · Rear · Chase · Side · toggle</span>
+        <span><b>Z / X</b></span><span>Zoom in / out</span>
+        <span><b>H</b> / <b>SHIFT H</b> · <b>D</b></span><span>HUD brighter / dimmer · Declutter</span>
+        <span><b>SHIFT T</b> / <b>T</b></span><span>Accelerated time (2–8x) / normal</span>
+        <span><b>ESC</b> / <b>ALT P</b> · <b>ALT Q</b></span><span>Pause · Quit to menu</span>
+        <span><b>R</b> · <b>M</b> · <b>?</b></span><span>Restart · Mute · Help</span>
+      </div>
+    </div>
+    <div class="tips" id="menuTips">
+      <b>Tips:</b> real stick and rudder: trim with [ / ] until it flies hands-off · F = ASSIST
+    </div>
+    <div class="tips" style="opacity:.6;font-size:11px">Map data © OpenStreetMap contributors (ODbL) · elevation &amp; bathymetry from Mapzen/AWS Terrain Tiles. HUD heading is magnetic (Bermuda variation ≈ 14°W).</div>
+  </div>
+</div>
+
+<!-- ============ crash ============ -->
+<div id="crash" class="overlay hidden">
+  <div class="panel">
+    <h2 id="crashTitle" class="crash-title">CRASHED</h2>
+    <p id="crashReason" class="crash-reason"></p>
+    <div class="btn-col">
+      <button id="btnAgain" class="btn primary">↻ Fly again <small>(R)</small></button>
+      <button id="btnMenu1" class="btn">Main menu</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ pause ============ -->
+<div id="pause" class="overlay hidden">
+  <div class="panel">
+    <h2>PAUSED</h2>
+    <p class="crash-reason">↑ / ↓ stick (paraglider: speed bar / brakes) · ← / → roll (paraglider: toggles) · Q / E rudder (weight shift) · [ / ] trim · F ASSIST · = / - throttle (SHIFT max / min) · P autopilot · B brakes · A afterburner &amp; G gear (jet) · F1–F6 / V views · SHIFT T time</p>
+    <div class="btn-col">
+      <button id="btnResume" class="btn primary">Resume <small>(ESC)</small></button>
+      <button id="btnMenu2" class="btn">Quit to menu</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ help (H) ============ -->
+<div id="help" class="hidden">
+  <div class="controls small">
+    <div class="ctl-grid">
+      <span><b>↑ / ↓</b></span><span>Stick fwd / back</span>
+      <span><b>← / →</b></span><span>Roll / PPG toggles</span>
+      <span><b>[ / ]</b> · <b>F</b></span><span>Trim dn / up · ASSIST</span>
+      <span><b>= / -</b> (SHIFT max/min)</span><span>Throttle</span>
+      <span><b>A</b> · <b>P</b></span><span>Afterburner · Autopilot</span>
+      <span><b>G</b> · <b>B</b> · <b>Q / E</b></span><span>Gear · Brakes · Rudder / weight shift</span>
+      <span><b>F1 F2 F3 F5 F6 / V</b></span><span>Views</span>
+      <span><b>Z / X</b> · <b>H</b> · <b>D</b></span><span>Zoom · HUD bright · Declutter</span>
+      <span><b>SHIFT T / T</b> · <b>I</b></span><span>Time 2–8x / 1x · Invert pitch</span>
+      <span><b>R</b> · <b>M</b> · <b>ESC</b> · <b>?</b></span><span>Restart · Mute · Pause · Help</span>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

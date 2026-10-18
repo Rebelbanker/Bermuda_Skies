@@ -42,45 +42,57 @@ const chordAt = (f) => CANOPY.tipChord + (CANOPY.chord - CANOPY.tipChord) * Math
 const leAt = (c, f) => -0.32 * c + 0.12 * f * f;
 
 function buildCanopy() {
-  const NS = 48;                         // span stations
-  const NC = 12;                         // chord stations per surface
+  // 22 cells, each its own strip of 3 spans, so the cell colours change at crisp ribs (the rows at a rib are doubled)
+  // and every cell puffs out a little between its ribs, like inflated ram-air cloth.
+  const CELLS = 22, SUB = 3;
+  const NC = 14;                         // chord stations per surface
   const phiMax = CANOPY.arc;
   const R = CANOPY.R;
   const meta = [];                        // per vertex: span station f, chord fraction, arc normal
   const colA = new THREE.Color(0xff5a5f), colB = new THREE.Color(0xfff6e8), colTip = new THREE.Color(0x2ec4b6);
+  const colMouth = new THREE.Color(0x2a2f3a), colRib = new THREE.Color(0xd9d4c8);
   const under = (c) => c.clone().lerp(new THREE.Color(0xffffff), 0.25);
   const pos = [], col = [], idx = [];
   const thick = (u) => 0.16 * (1.3 * Math.sqrt(u) - 0.3 * u - 1.0 * u * u * 0.95) ;  // fraction of chord
-  // vertices: for each span station i: upper surface u=0..1 (NC+1), then lower surface u=1..0
+  // vertices: for each span row: upper surface u=0..1 (NC+1), then lower surface u=1..0
   const rowLen = 2 * (NC + 1);
-  for (let i = 0; i <= NS; i++) {
-    const f = i / NS * 2 - 1;            // -1 (left tip) .. +1 (right tip)
-    const phi = f * phiMax;
-    const px = R * Math.sin(phi), py = R * Math.cos(phi) - R;
-    const nx = Math.sin(phi), ny = Math.cos(phi);       // "up" normal of the arc
-    const c = chordAt(f);
-    const zLE = leAt(c, f);                            // slight sweep at the tips
-    const cell = Math.floor((f + 1) / 2 * 22);
-    const tip = Math.abs(f) > 0.86;
+  for (let cell = 0; cell < CELLS; cell++) {
+    const tip = cell <= 1 || cell >= CELLS - 2;
     const top = tip ? colTip : (cell % 2 ? colA : colB);
-    for (let s = 0; s < 2; s++) {
-      for (let k = 0; k <= NC; k++) {
-        const u = s === 0 ? k / NC : 1 - k / NC;
-        const uu = u * u;                               // cluster points toward the nose
-        const t = Math.max(0, thick(uu)) * c;
-        const yl = s === 0 ? t * 0.75 + 0.03 * c * Math.sin(Math.PI * uu) : -t * 0.25;
-        const z = zLE + uu * c;
-        pos.push(px + nx * yl, py + ny * yl, z);
-        meta.push({ f, u: uu, nx, ny, yl, c });
-        const cc = s === 0 ? top : under(top);
-        col.push(cc.r, cc.g, cc.b);
+    for (let j = 0; j <= SUB; j++) {
+      const f = ((cell + j / SUB) / CELLS) * 2 - 1;     // -1 (left tip) .. +1 (right tip)
+      const phi = f * phiMax;
+      const px = R * Math.sin(phi), py = R * Math.cos(phi) - R;
+      const nx = Math.sin(phi), ny = Math.cos(phi);       // "up" normal of the arc
+      const c = chordAt(f);
+      const zLE = leAt(c, f);                            // slight sweep at the tips
+      const puff = Math.sin(Math.PI * j / SUB);          // 0 at the ribs, 1 mid-cell
+      for (let sd = 0; sd < 2; sd++) {
+        for (let k = 0; k <= NC; k++) {
+          const u = sd === 0 ? k / NC : 1 - k / NC;
+          const uu = u * u;                               // cluster points toward the nose
+          const t = Math.max(0, thick(uu)) * c;
+          const bulge = puff * 0.045 * c * Math.sin(Math.PI * Math.min(1, uu * 1.15)) * (sd === 0 ? 1 : 0.6);
+          const yl = sd === 0 ? t * 0.75 + 0.03 * c * Math.sin(Math.PI * uu) + bulge : -t * 0.25 + (sd ? bulge * 0.0 : 0);
+          const z = zLE + uu * c;
+          pos.push(px + nx * yl, py + ny * yl, z);
+          meta.push({ f, u: uu, nx, ny, yl, c });
+          let cc = sd === 0 ? top : under(top);
+          if (sd === 1 && uu < 0.035 && !tip) cc = colMouth;          // the air intakes on the underside of the nose
+          if ((j === 0 || j === SUB) && sd === 0 && uu > 0.05) cc = cc.clone().lerp(colRib, 0.12);   // faint rib seam
+          col.push(cc.r, cc.g, cc.b);
+        }
       }
     }
   }
-  for (let i = 0; i < NS; i++) {
-    for (let k = 0; k < rowLen - 1; k++) {
-      const a = i * rowLen + k, b = a + 1, c2 = a + rowLen, d = c2 + 1;
-      idx.push(a, c2, b, b, c2, d);
+  const rowsPerCell = SUB + 1;
+  for (let cell = 0; cell < CELLS; cell++) {
+    for (let j = 0; j < SUB; j++) {
+      const r0 = cell * rowsPerCell + j;
+      for (let k = 0; k < rowLen - 1; k++) {
+        const a = r0 * rowLen + k, b = a + 1, c2 = a + rowLen, d = c2 + 1;
+        idx.push(a, c2, b, b, c2, d);
+      }
     }
   }
   const g = new THREE.BufferGeometry();
@@ -204,6 +216,24 @@ export function createParaglider() {
   headGroup.add(head, helmet, visor);
   P.add(headGroup);
 
+  // harness details: reserve-parachute container on the chest, shoulder straps and a leg-loop band
+  const reserve = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.17, 0.08), mat(0xff8a1f, 0.05, 0.7));
+  reserve.position.set(0, 0.43, -0.07);
+  reserve.rotation.x = 0.12;
+  P.add(reserve);
+  for (const sx of [-1, 1]) {
+    const strap = makeBar(0.02, harnessMat, 5);
+    setBar(strap, new THREE.Vector3(sx * 0.17, 0.74, 0.0), new THREE.Vector3(sx * 0.2, 0.08, 0.1));
+    P.add(strap);
+    const biner = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.01, 5, 10), frameMat);
+    biner.position.set(sx * 0.24, 0.72, 0.05);
+    biner.rotation.y = Math.PI / 2;
+    P.add(biner);
+  }
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.025, 0.02), harnessMat);
+  chest.position.set(0, 0.56, -0.08);
+  P.add(chest);
+
   // arms up to the brake toggles
   const armL = makeBar(0.045, suit, 6), armR = makeBar(0.045, suit, 6);
   P.add(armL, armR);
@@ -211,37 +241,82 @@ export function createParaglider() {
   const legs = [];
   for (const s of [-1, 1]) {
     const thigh = makeBar(0.075, suit, 6), shin = makeBar(0.065, suit, 6);
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.24), harnessMat);
+    const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.14, 4, 8), mat(0x3b2f2a, 0.1, 0.8));
+    boot.rotation.x = Math.PI / 2;
     P.add(thigh, shin, boot);
     legs.push({ s, thigh, shin, boot });
   }
 
-  // paramotor: frame cage, engine, fuel tank, propeller
-  const cage = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.022, 6, 40), frameMat);
-  cage.position.set(0, 0.55, 0.62);
-  P.add(cage);
-  const hub = new THREE.Vector3(0, 0.55, 0.5);
+  // paramotor: a two-ring guard (front and rear rings joined by spars), net spokes, a two-stroke engine with its
+  // cylinder head and exhaust can, a fuel tank and a tapered wooden prop between engine and rear guard
+  const ringMat = frameMat;
+  const rearRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.024, 6, 40), ringMat);
+  rearRing.position.set(0, 0.55, 0.74);
+  const frontRing = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.02, 6, 40), ringMat);
+  frontRing.position.set(0, 0.55, 0.5);
+  P.add(rearRing, frontRing);
+  const hub = new THREE.Vector3(0, 0.55, 0.74);
   for (let i = 0; i < 6; i++) {
-    const a = i / 6 * Math.PI * 2;
-    const spoke = makeBar(0.012, frameMat, 4);
-    setBar(spoke, new THREE.Vector3(Math.cos(a) * 0.68, 0.55 + Math.sin(a) * 0.68, 0.62), hub);
+    const a = i / 6 * Math.PI * 2 + 0.26;
+    const spoke = makeBar(0.011, frameMat, 4);
+    setBar(spoke, new THREE.Vector3(Math.cos(a) * 0.68, 0.55 + Math.sin(a) * 0.68, 0.74), hub);
     P.add(spoke);
+    if (i % 2 === 0) {
+      const spar = makeBar(0.016, frameMat, 4);
+      setBar(spar, new THREE.Vector3(Math.cos(a) * 0.67, 0.55 + Math.sin(a) * 0.67, 0.5), new THREE.Vector3(Math.cos(a) * 0.68, 0.55 + Math.sin(a) * 0.68, 0.74));
+      P.add(spar);
+    }
   }
-  const engine = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.32, 0.26), engineMat);
-  engine.position.set(0, 0.45, 0.4);
-  P.add(engine);
-  const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.18, 4, 8), mat(0xf4f1ea, 0.1, 0.5));
+  for (const sx of [-1, 1]) {            // frame legs from the ring down to the harness back plate
+    const leg = makeBar(0.02, frameMat, 5);
+    setBar(leg, new THREE.Vector3(sx * 0.3, 0.2, 0.46), new THREE.Vector3(sx * 0.2, 0.08, 0.28));
+    P.add(leg);
+  }
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.62, 0.04), mat(0x2b3037, 0.3, 0.6));
+  plate.position.set(0, 0.42, 0.34);
+  P.add(plate);
+  const crank = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.2, 14), engineMat);
+  crank.rotation.x = Math.PI / 2;
+  crank.position.set(0, 0.42, 0.45);
+  P.add(crank);
+  const cylHead = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.2, 0.17), mat(0x4a5058, 0.5, 0.45));
+  cylHead.position.set(0, 0.58, 0.45);
+  const finsMat = mat(0x6a7078, 0.5, 0.4);
+  const fins = [];
+  for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.014, 0.2), finsMat); f.position.set(0, 0.52 + i * 0.045, 0.45); fins.push(f); }
+  P.add(cylHead, ...fins);
+  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.045, 0.34, 10), mat(0x8b8f96, 0.7, 0.35));
+  exhaust.rotation.z = Math.PI / 2;
+  exhaust.position.set(0.32, 0.4, 0.5);
+  P.add(exhaust);
+  const pipe = makeBar(0.025, engineMat, 5);
+  setBar(pipe, new THREE.Vector3(0.08, 0.5, 0.45), new THREE.Vector3(0.16, 0.42, 0.5));
+  P.add(pipe);
+  const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.2, 4, 8), mat(0xff8a1f, 0.1, 0.5));
   tank.rotation.z = Math.PI / 2;
-  tank.position.set(0, 0.08, 0.42);
+  tank.position.set(0, 0.06, 0.38);
   P.add(tank);
   const prop = new THREE.Group();
-  prop.position.set(0, 0.55, 0.58);
-  for (const s of [-1, 1]) {
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.6, 0.025), mat(0x5a3b22, 0.1, 0.6));
-    blade.position.y = s * 0.31;
-    blade.rotation.y = s * 0.3;
-    prop.add(blade);
+  prop.position.set(0, 0.55, 0.6);
+  const bladeShape = new THREE.Shape();
+  bladeShape.moveTo(-0.045, 0.06); bladeShape.lineTo(0.045, 0.06);
+  bladeShape.quadraticCurveTo(0.06, 0.3, 0.038, 0.6);
+  bladeShape.quadraticCurveTo(0, 0.63, -0.038, 0.6);
+  bladeShape.quadraticCurveTo(-0.055, 0.3, -0.045, 0.06);
+  const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.018, bevelEnabled: false, curveSegments: 5 });
+  bladeGeo.translate(0, 0, -0.009);
+  const bladeMat = mat(0x8a5c34, 0.1, 0.5);
+  for (const k of [0, 1]) {
+    const holder = new THREE.Group();
+    holder.rotation.z = k * Math.PI;
+    const blade = new THREE.Mesh(bladeGeo, bladeMat);
+    blade.rotation.y = 0.32;
+    holder.add(blade);
+    prop.add(holder);
   }
+  const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 10), engineMat);
+  hubCap.rotation.x = Math.PI / 2;
+  prop.add(hubCap);
   P.add(prop);
   const discMat = new THREE.MeshBasicMaterial({ color: 0xdedede, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
   const disc = new THREE.Mesh(new THREE.CircleGeometry(0.63, 28), discMat);
@@ -267,7 +342,7 @@ export function createParaglider() {
   // beacon (strobe on the motor cage top)
   const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
   const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), beaconMat);
-  beacon.position.set(0, 1.25, 0.62);
+  beacon.position.set(0, 1.26, 0.74);
   P.add(beacon);
 
   const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3();

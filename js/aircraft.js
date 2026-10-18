@@ -6,6 +6,7 @@
 import { createFlightModel } from './flightModel.js';
 import { AIRFRAMES } from './airframes.js';
 import { createJet } from './jet.js';
+import { createLightning } from './lightning.js';
 import { createUltralight } from './ultralight.js';
 import { createParaglider } from './paraglider.js';
 import { startPositions, getWorld, height, meshHeight } from './terrain.js';
@@ -23,7 +24,8 @@ function wrapJet(j, gaugeCanvas) {
     applyView(view) {
       const inCockpit = view === 'cockpit' || view === 'hud';
       j.bodyGroup.visible = !inCockpit;
-      j.cockpitGroup.visible = view === 'cockpit';
+      j.cockpitGroup.visible = inCockpit;                 // canopy bracing, glare shield and consoles in both
+      if (j.panelGroup) j.panelGroup.visible = view === 'cockpit';     // the instrument panel only in the cockpit view
       j.gearGroup.visible = true;
     },
   };
@@ -68,7 +70,7 @@ export const AIRCRAFT = {
     startLabels: { ground: '✈ Take off from TXKF · runway 12', air: '☁ Start in flight · 2,000 ft' },
     groundTag: 'TXKF',
     camera: {
-      eye: { up: 1.05, fwd: 0.35 }, rear: { up: 1.3, fwd: -0.6 },
+      eye: { up: 0.86, fwd: 2.12 }, rear: { up: 1.3, fwd: -0.6 },
       chase: { up: 4.6, back: 20, right: 1.2, lookAhead: 32, lookUp: 1.6 },
       side: { dist: 24, up: 3, fwd: 2 }, fovPerMs: 0.035, minCamAgl: 2.2,
       menuOrbit: 2100,
@@ -101,6 +103,58 @@ export const AIRCRAFT = {
     },
     tips: 'Real stick and rudder: the arrows move the stick, it springs back when you let go · trim with [ / ] (or SHIFT ↑ / ↓) until it flies hands-off · F = ASSIST (auto-trim, bank hold, g and stall protection) · SHIFT = full power, rotate with ↓ at ~125 kts · loops from ~380 kts pulling ~4 g · spin: full ↓ + rudder at the stall, recover with opposite rudder and ↑ · land on 12/30 at 140–160 kts, gear down (G) · Mac F-keys may need fn',
     blurb: 'Dornier Alpha Jet trainer · loops, rolls, spins · afterburner',
+  },
+
+  // ------------------------------------------------------------------------------------------
+  lightning: {
+    id: 'lightning', kind: 'jet', name: 'Lightning F6', label: 'LIGHTNING',
+    airframe: AIRFRAMES.lightning, gearH: gearHeight(AIRFRAMES.lightning),
+    groundHeight: height,
+    makeModel: () => createFlightModel({ groundHeight: height, airframe: AIRFRAMES.lightning }),
+    makeVisual: ({ gaugeCanvas }) => wrapJet(createLightning({ gaugeCanvas }), gaugeCanvas),
+    starts() {
+      const s = startPositions();
+      const hd = -s.airborne.yaw, V = 190;                    // ~370 kt: the Lightning is fast
+      return { ground: s.runway, air: { ...s.airborne, vx: Math.sin(hd) * V, vz: -Math.cos(hd) * V, trimThrottle: true } };
+    },
+    startLabels: { ground: '✈ Take off from TXKF · runway 12 · reheat', air: '☁ Start in flight · 2,000 ft · 370 kt' },
+    groundTag: 'TXKF',
+    camera: {
+      eye: { up: 1.42, fwd: 2.45 }, rear: { up: 1.9, fwd: -1.2 },
+      chase: { up: 6.0, back: 30, right: 1.5, lookAhead: 45, lookUp: 2.0 },
+      side: { dist: 34, up: 4, fwd: 2 }, fovPerMs: 0.03, minCamAgl: 2.6,
+      menuOrbit: 2100,
+    },
+    shadow: { base: 17, max: 32 },
+    hud: { speedSpan: 80, speedMinor: 10, speedMajor: 50, altSpan: 800, altMinor: 100, altMajor: 500, mach: true, gear: true, ab: true, fuel: true },
+    gauges: { asiMax: 800, asiStep: 100, asiRed: 650, altMax: 50000, altStep: 10000, vsiMax: 6000, top: 'mach' },
+    audio: 'jet',
+    stall: true,
+    hint(s, c) {
+      let hint = '';
+      if (c.mode === 'ground' && s.onGround && s.speed < 80 && !s.landed) {
+        hint = s.speed < 5
+          ? 'SHIFT = for full power · A = reheat · hold ↓ to rotate at ~150 KTS'
+          : s.speed < 70 ? 'Accelerating… A for reheat · rotate with ↓ at ~150 KTS' : 'NOW! Ease back (↓) · she flies at ~180 KTS';
+      } else if (c.mode === 'ground' && !s.onGround && s.gearDown && c.aglFt < 500 && c.vsiFpm > 0 && c.speedKt > 175) {
+        hint = 'Positive climb · G for gear up · then let her accelerate';
+      } else if (!s.onGround && s.gearDown && c.altFt < 2500 && c.vsiFpm < 0 && c.speedKt < 200) {
+        hint = 'Approach: ~170 KTS, nose well up, a little power · hold the speed · flare gently, do not chop the throttle';
+      }
+      if (s.fuelFrac < 0.12 && !s.onGround && s.fuel > 0) hint = 'LOW FUEL · RETURN TO TXKF · NO REHEAT';
+      if (s.fuel !== undefined && s.fuel <= 0 && !s.onGround) hint = 'FLAME-OUT · NO FUEL · GLIDE FOR THE RUNWAY';
+      if (s.landed) hint = 'LANDED · B to brake · SHIFT = then ↓ to go again';
+      return hint;
+    },
+    crash: {
+      splashdown: ['SPLASHDOWN', 'The Atlantic claims another Lightning. At that speed the water is very hard.'],
+      'hard-landing': ['CRASHED — HARD LANDING', 'The Lightning wants a firm, flat touchdown: not a drop, not a stall.'],
+      'gear-up': ['CRASHED — GEAR UP', 'The belly tank is not a landing gear.'],
+      'wings-off': ['CRASHED — WINGS OFF', 'Those narrow main wheels leave no room for a banked touchdown.'],
+      terrain: ['CRASHED — TERRAIN', 'Bermuda is mostly rock and salt water.'],
+    },
+    tips: 'The Lightning is fast, thirsty and hard to land · SHIFT = full power, A = reheat (burns fuel fast) · rotate with ↓ at ~150 kts, lift-off ~180 · G gear up, then climb at 450+ kts and zoom · Mach 1 at low level, nearly Mach 2 above 30,000 ft · roll is quick, pitch is sensitive: trim with [ / ] · land at ~170 kts, nose well up (about 10°), a little power, gear down (G) · B = brakes (and airbrake in the air) · fuel is limited: watch FUEL in the top bar',
+    blurb: 'English Electric Lightning F6 · Mach 2 · reheat · limited fuel · a real handful to land',
   },
 
   // ------------------------------------------------------------------------------------------
@@ -210,6 +264,6 @@ export const AIRCRAFT = {
   },
 };
 
-export const AIRCRAFT_ORDER = ['jet', 'ultralight', 'ppg'];
+export const AIRCRAFT_ORDER = ['jet', 'lightning', 'ultralight', 'ppg'];
 
 export function knots(ms) { return ms * KT; }

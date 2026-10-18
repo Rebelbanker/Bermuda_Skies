@@ -1,2 +1,4 @@
 Map data © OpenStreetMap contributors, available under the Open Database Licence (ODbL) — https://www.openstreetmap.org/copyright
 Elevation & bathymetry: Terrain Tiles (Mapzen / AWS Open Data), derived from SRTM, GEBCO and other public sources.
+Reef zones, 5 m depth contours, seagrass (1997 survey), navigation aids, wrecks, moorings, ferry routes: Bermuda Government / Blue Prosperity Bermuda feature services (see tools/real/README.md; licence to be confirmed).
+Water colour: contains modified Copernicus Sentinel-2 data (ESA), calibrated against EOX s2cloudless-2020 (CC BY-NC-SA 4.0, reference only).

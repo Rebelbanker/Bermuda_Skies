@@ -17,7 +17,7 @@ import { writeFileSync } from 'node:fs';
 const URL = process.env.URL || 'http://localhost:8123/?lowq';
 const SHOTS = process.env.SHOTS || ''; // directory to save screenshots (optional)
 
-const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: Number(process.env.VW || 640), height: Number(process.env.VH || 400) } });
 
 page.setDefaultTimeout(120000);
@@ -157,8 +157,34 @@ try {
 
   if ((await page.locator('#hud').count()) !== 1) throw new Error('HUD canvas missing');
 
-  // ================= ULTRALIGHT =================
+  // ================= LIGHTNING F6 =================
   const quit = async () => { await page.keyboard.down('Alt'); await page.keyboard.press('KeyQ'); await page.keyboard.up('Alt'); await advance(0.2); };
+  await quit();
+  expect(await page.locator('#menu').isVisible(), 'ALT+Q back to the menu');
+  expect((await page.locator('.ac-card').count()) === 4, 'menu: four aircraft cards');
+  await page.click('[data-aircraft="lightning"]'); await advance(0.2);
+  expect((await flight()).aircraft === 'lightning', 'menu: Lightning selected');
+  expect((await page.textContent('#btnAir')).includes('370'), 'menu: start buttons relabelled for the Lightning');
+  await page.click('#btnRunway'); await advance(0.5);
+  f = await flight();
+  expect(f.onGround && f.kt < 1 && !f.crashed, 'lightning: on runway 12');
+  expect((await page.textContent('#topbar')).includes('FUEL'), 'lightning: fuel shown in the top bar');
+  await tap('Equal', ['Shift']); await tap('KeyA');
+  for (let i = 0; i < 120; i++) { await advance(0.25); f = await flight(); if (f.kt >= 150) break; }
+  expect(f.kt >= 150 && f.onGround, `lightning: reheat roll to rotation speed (${f.kt.toFixed(0)} kt)`);
+  await hold('ArrowDown', 0.5); await advance(5);
+  f = await flight();
+  expect(!f.onGround && f.ft > 50 && !f.crashed, `lightning: ↓ rotates and she flies (${f.ft.toFixed(0)} ft, ${f.kt.toFixed(0)} kt, pitch ${f.pitch.toFixed(0)}°)`);
+  await tap('KeyG'); await advance(3);
+  expect(!(await flight()).gearDown, 'lightning: G retracts the gear');
+  await tap('F1'); await advance(0.3);
+  f = await flight();
+  expect(f.view === 'cockpit' && f.camDot > 0.9999, 'lightning: F1 cockpit camera locked to the airframe');
+  await shot('8a-lightning-cockpit');
+  await tap('F5'); await advance(0.5);
+  await shot('8b-lightning-chase');
+
+  // ================= ULTRALIGHT =================
   await quit();
   expect(await page.locator('#menu').isVisible(), 'ALT+Q back to the menu');
   await page.click('[data-aircraft="ultralight"]'); await advance(0.2);

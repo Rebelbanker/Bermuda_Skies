@@ -2,6 +2,7 @@
 // All heights come from the baked world (js/world.js). Sea level is y = 0.
 
 import * as THREE from 'three';
+import { keepAlpha } from './post.js';
 import { smoothstep } from './math3d.js';
 import { CLS } from './world.js';
 
@@ -241,7 +242,7 @@ export function makeBlobShadow(scene) {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(c);
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  const sprite = new THREE.Sprite(keepAlpha(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false })));
   sprite.renderOrder = 2;
   scene.add(sprite);
   return sprite;

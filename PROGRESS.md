@@ -500,3 +500,393 @@ session; the live game files are only replaced once everything passes.
 - Not done yet / next: a human play session for feel (stick rates in js/controls.js, `feel` and trim in
   js/airframes.js are the knobs); compressibility and altitude effects (planned); jet hammerheads are
   only marginal (the rudder has little authority at ~110 kt vertical, as in the real jet).
+
+
+## Session 12 (2026-10-17) — water rework: reef-platform seabed, volumetric water, rough south / calm north (Claude)
+User request: "rework the water — more realistic volumetric water using a real Bermuda reef platform map and depths
+while maintaining the cartoon image. The South shore beaches should also be rough and the North Shore atoll more calm."
+(Project instruction: update this file as I go. The user also said everything up to this point is committed to git.)
+
+### Step 0 — resync + audit of the depth data (nothing changed in the game yet)
+- The Mac folder had moved on (Sessions 10-11: flight model, `airframes.js`, `controls.js`, more tests; now a git repo).
+  Workspace re-synced file by file; every checksum matches the Mac copy (scenery / terrain / world / roads unchanged).
+- How the water worked before: one 140 km plane, flat, opaque; colour from a 50 m texture = ramp(min(real depth,
+  1.2 + 0.075 x distance-to-shore)); sum-of-sines normals; a 60 m shore-foam band. No seabed, no waves in the geometry,
+  identical everywhere (no rough / calm difference).
+- What the baked depth really contains (`data/bathy.bin.gz`, 100 m cells from Terrarium zoom-10 tiles):
+  * Real macro shape of the Bermuda platform is there: shallow rim reef strips along the north and west (stored as 0 m
+    because the source DEM reads them as >= sea level), a 10-20 m lagoon inside, a short shelf on the south side and
+    a steep drop to > 200 m; a deep bight west of the island. Values of 255 are "deeper than 255 m", NOT missing data.
+  * Real detail is only ~450 m - 1 km (global GEBCO data resampled). No individual reefs, channels or breaker lines.
+  * The zoom-13 tiles are useless over water (blocky patchwork of 0 / negative tiles) — they are only used on land.
+  * The OSM download never requested reef features (natural=reef), so the raw bundle has none.
+- Network: neither the cloud workspace nor the Mac shell can reach the internet (allow-list), so real reef / satellite
+  data cannot be fetched by me. If wanted later it needs a one-time script run in the user's own Terminal.
+- Decision: build the seabed layer procedurally on top of the real coarse platform depths and the real coastline
+  (reef flats from the real rim, generated south-shore reef ridge + breaking "boiler" reefs, lagoon patch reefs,
+  seagrass, sand), behind a data interface (`world.seabed` optional) that a real survey layer can replace later.
+
+### Step 1 — `js/seabed.js` (new): the reef-platform seabed + sea state (pure JS, ~1.8 s at start-up)
+50 m cells over the whole bathymetry box (1108 x 984), x east / z south like everything else.
+- Depth: the real platform depths (bilinear from the 100 m bathy grid) with three fixes the blurry source needs:
+  * rim-reef cells (stored as 0 m) far from land (> 0.5-1.5 km) become reef flats, 0.8-6.8 m with sand-floored pockets;
+    zero cells NEAR the island's own coast are really sounds / harbours and become 5-10 m floors (this removed a fake
+    "reef" carpet in the Great Sound and along the south-east);
+  * small-scale bed relief noise; shore profile cap `0.45 + 0.03 x distance-to-land` (no deep water right at a beach).
+- Generated, and flagged as such: on exposed shelf water (swell exposure > 0.35) a broken reef ridge ~0.8 km out along
+  the south shore and ~400 scattered "boiler" reef heads (55-140 m radius, crest 2.2-3.8 m) — Bermuda's south shore is
+  known for exactly this kind of breaking reef, but the positions are procedural, not surveyed.
+- Bottom type per cell (8-bit weights): reef (rim flats, ridge/boilers, lagoon patch reefs, rocky shores), seagrass
+  (calm water 1.2-22 m, clear of beaches), sand = the rest.
+- Sea state, computed on a 250 m grid and blurred:
+  * swell: Atlantic swell from 168 deg (SSE) traced as a fan of +-75 deg rays; land blocks a ray, reef flats shallower
+    than 4 m take 13 % per 250 m. Open water = 1.7 m. The whole platform / lagoon / Great Sound sits in the island's lee,
+    the south shore, west rim and open ocean are exposed; open deep ocean keeps a 22 % floor (never flat);
+  * wind chop from the SW from fetch (stops at land and flats), damped by how sheltered the spot is (calm north atoll);
+  * surf intensity = surviving swell x how shallow it is (decays across wide flats, so waves break at the outer edge).
+- Output arrays: depth (m), reef, grass, swell, chop, surf, distance-to-land. `world.seabed` (if ever provided by a
+  real survey bake) replaces all of it.
+- Tests: `test/water.test.mjs` (26): grid, value ranges, deterministic, lagoon 5-25 m with seagrass + patch reefs,
+  rim reef flats, shore profile, south-shore swell mean 1.45 m vs lagoon 0.10 m (15x), chop 0.61 vs 0.21 m, surf only on
+  the south, seagrass only where shallow + sheltered. Added to `npm test`.
+
+### Step 2 — `js/water.js` (new, replaces the ocean in scenery.js): see-through, depth-aware cartoon water
+- Surface: a polar mesh centred on the camera (144 rings x 224 segments, 2.5 m near the camera out to 70 km), vertices
+  displaced by three real swell trains (96 / 61 / 43 m, from SSE) scaled by the sea-state map and capped by local depth
+  (waves shoal a little, never taller than 0.55 x depth). Faded out beyond ~0.7-2.4 km.
+- Per pixel: wave normal (swell x3.4 artistic slope boost, wind chop, ripples; every wave train is faded by the pixel's
+  footprint, which removed the moire / sparkle aliasing seen on calm water), refraction, a 4-step fixed-point march to
+  find the seabed under the pixel (2 steps in ?lowq), seabed colour (sand / seagrass / reef, blotchy cartoon palettes with
+  world-space detail noise), Beer-Lambert absorption (red dies first), turquoise-to-cobalt in-scatter by depth, 7 soft
+  "toon" depth bands, caustics on shallow sunlit bottoms, fresnel sky reflection, crisp sun glints.
+- Foam: shoreline wash whose width follows the sea state (6 m calm -> 62 m rough), wavy broken surf lines marching
+  shoreward over the breaking zones, boiling whitewater on reef heads, white caps and spray streaks on rough water.
+- Textures: 50 m RGBA8 (depth sqrt-encoded 0-160 m, reef, grass, swell, with mipmaps), 50 m RGBA16F (distance to land,
+  chop, surf), 12 m shore-distance map over the land box. Draw order unchanged (sky -2, sea -1, no depth writes).
+- `js/scenery.js`: old flat ocean + depth-ramp textures removed, `buildOcean(scene, w, {sunDir, fogColor, fogDensity, lowq})`
+  from water.js; `scenery.stats.sea`.
+- Renders reviewed (headless Chromium, SwiftShader): south shore at 55-900 m (surf on the beach, reef-head whitewater,
+  cobalt rolling swell with whitecaps), toward the sun (caustics over shallows, tidal pool, surf lines), north lagoon
+  at 40-700 m (glassy, seagrass / patch reefs visible through 10-15 m of water, pale reef-flat rim), overview from
+  6.5 km (reads like a satellite image of the platform).
+
+### Step 3 — tuning after the first renders (all visual, headless)
+- Moire rings / stripes on calm water: every wave train (swell, chop, ripples) is now faded by the pixel's own screen
+  footprint (`fwidth`), the phase is domain-warped and the chop is non-linear, so distant and glancing water goes smooth
+  instead of aliasing. No cost on a real GPU beyond a few derivatives.
+- Whitecaps looked like confetti: they are now long wind-aligned streaks that only appear where the sea state is rough.
+- Lagoon was too opaque: absorption lowered and the bed brightened, so seagrass and patch reefs read through 10-15 m.
+- Surf lines over the south-west reef flat formed a regular comb: spacing now varies (70-140 m, noise-modulated), the
+  breaking front is a thin bright edge with a long trailing wash, and each wave gets its own random strength, so the
+  lines come and go instead of repeating. Boiling whitewater on reef heads is unchanged.
+- Calibrated two test thresholds that were set from guesses (south chop ratio, exposed shallow reef cells) against the
+  real numbers; the tests still enforce rough-south / calm-north (swell 15x, chop ~3x).
+
+### Verification (Session 12)
+- `npm test`: 168 tests pass (142 earlier + 26 in `test/water.test.mjs`).
+- Headless renders reviewed at full quality and `?lowq`: south shore, toward the sun, north lagoon, 6.5 km overview,
+  jet air start over the south-west reef, and the paraglider beach launch (surf and shoreline wash against the sand).
+- Browser smoke test (jet, ultralight, paraglider flows through the real keyboard path, headless Chromium): `SMOKE OK — no page errors, console errors: 0`. It ran just before the final surf-line shader tweak; that tweak was then
+  re-rendered in the jet and paraglider shots (full quality and `?lowq`) with no shader or page errors.
+- NOT measured: real-GPU frame rate. Headless software rendering is far too slow to say anything. The sea shader is the
+  heaviest thing on screen (4-step seabed march per pixel, a few noise lookups); if a laptop GPU struggles, `?lowq` already
+  halves the march and the mesh, and the next knobs are the ring counts in `seaGeometry` and `iters` in the fragment shader.
+
+### Known limits (read before trusting the water as a chart)
+- The reef ridge, boiler reefs, patch reefs and seagrass are generated by rules, not surveyed. The coastline and the
+  platform depths (rim flats, lagoon, shelf, drop-off) are real, but at only ~450 m - 1 km detail.
+- Swell slope is exaggerated x3.4 so it reads from the air; wave heights are visual only. Physics still uses the old
+  bathymetry and a flat sea at 0 m, so a landing on the water, or a paraglider flaring over the surf, does not feel the waves.
+- Sea state is a static map (swell from the SSE, wind chop from the SW). No weather or time-of-day change yet.
+- `world.height()` / `waterLevel` are untouched; the terrain alpha-cut at the coast still uses the land mask.
+
+### Next steps (not started — only if wanted)
+1. Real reef + satellite data: a one-time script run in your own Terminal (the cloud workspace and the Mac shell can't
+   reach the internet) to download real reef polygons (OSM `natural=reef`, NOAA / Allen Coral Atlas / Sentinel-2) and
+   bake them into `world.seabed`. The generated layer is already behind that interface.
+2. Let the physics feel the water: swell height into the landing / splashdown rule, sea-state-dependent ditching.
+3. Wind and swell direction as a setting (calm day / storm), once the flight model uses wind.
+
+## Session 13 (2026-10-17) — visual upgrade: post-processing, 3D clouds, toon look + outlines, shadows, particles, life (Claude)
+
+Goal: use the headroom (the sim runs at the laptop's 120 Hz refresh) to make all three aircraft and the island look
+better, without touching the flight model. Everything below is visual only: `npm test` (168 tests) and the browser smoke
+test pass, and the smoke test reports 0 console errors. Pristine copies of the previous files are in `_backup_before_claude_visuals/`.
+
+### What was added
+- **Post pipeline** (`js/post.js`, new): scene renders into a 4x-MSAA HDR (half-float) target, then bloom, then a composite
+  pass (colour grade, vignette, ACES tone mapping, sRGB). The alpha channel is a mask: alpha 1 = scene-referred (tone
+  mapped in the composite), alpha 0 = display-referred (sky, water and the cockpit gauge panel pass through unchanged so
+  they keep their original colours). Transparent materials that must keep alpha use `keepAlpha`.
+  - **Adaptive render scale**: lowers the internal resolution when the frame time goes over the display's refresh period,
+    and raises it again when there is room.
+  - **Quality presets** (`K` key in flight, or `?q=low|medium|high` in the URL): high = dpr cap 2, 4x MSAA, 5-level bloom,
+    2048 shadow map, all clouds / life / particles; medium = dpr 1.5, 4x MSAA, 1024 shadow, 75 % clouds, 70 % life;
+    low = dpr 1, no MSAA, no bloom, no shadows, 45 % clouds, 35 % life. `?lowq` (old scenery switch) now also selects the
+    low preset. `?nopost` skips the whole pipeline and renders straight to the screen as before.
+- **3D cumulus clouds** (`js/clouds.js`, new, replaces the flat sprites): each cloud is a cluster of sphere-impostor puffs,
+  shaded like lit spheres with toon steps, blue-grey flat undersides and a silver lining toward the sun; true sphere depth
+  is written (`gl_FragDepth`) so puffs intersect and you can fly around them; they dissolve as you get close, drift with
+  the wind and wrap around the camera entirely in the vertex shader (no per-frame CPU cost). 88 clouds, 780-1430 m base.
+- **Cartoon look + outlines** (`js/look.js`, new): all three aircraft (and the cruise ship) get 3-step toon materials and a
+  bold inverted-hull outline that stays about 2.2 px wide at any distance. Canopy glass, prop blur, nav lights and tiny
+  details are left unoutlined. The jet also got a livery (`js/jet.js`) and its gauge panel is display-referred.
+- **Real shadow of the aircraft** (`js/look.js`): the sun's shadow map follows the point where the sun ray through the
+  aircraft meets the ground, snapped to texels so it does not shimmer. Only the aircraft cast; terrain, runway, roads,
+  buildings and trees receive. It switches off in cockpit view, above 330 m AGL and in the low preset. Over the sea the
+  old blob shadow stays (the water has its own shader).
+- **Particles** (`js/fx.js`, new): small CPU particle pool drawn as two instanced billboard batches (smoke = normal
+  blending, fire = additive with HDR colours so the bloom catches them). Jet: afterburner flame and hot exhaust glow,
+  wing-tip vapour at high G, transonic vapour. Ultralight and paraglider: two-stroke exhaust puffs. All three: spray when
+  flying low over the sea (a rooster tail behind the jet, a wake behind the light aircraft), sand / dust while rolling on
+  soft ground and tyre smoke on touchdown. The share of particles scales with the quality preset.
+- **Life** (`js/life.js`, new): gulls (instanced, flapping in the vertex shader), about 70 boats (sail and motor, with
+  wakes) placed in open water by rules, and a cruise ship at King's Wharf (Dockyard). `findBerth()` searches for open water
+  alongside a straight bit of quay with room for the 270 m hull and rotates the ship along the quay.
+- Smaller changes: import map now also has `three/addons/` (outline hull welding); `index.html` has an inline favicon so the
+  browser no longer logs a 404 for `/favicon.ico`; help overlay lists `K`; `window.__bs` now also exposes `post` and `life`
+  for tests; `test/smoke.mjs` honours the `CHROME` environment variable like the other test scripts; `test/_view.mjs` is a small
+  screenshot helper (`node test/_view.mjs <outDir> '<json>'`).
+
+### Files
+New: `js/post.js`, `js/clouds.js`, `js/fx.js`, `js/look.js`, `js/life.js`, `test/_view.mjs`, `test/shots.mjs`.
+Edited: `js/main.js`, `js/scenery.js`, `js/water.js`, `js/terrain.js`, `js/jet.js`, `js/ultralight.js`, `js/ui.js`, `index.html`, `test/smoke.mjs`.
+Not touched: `flightModel.js`, `airframes.js`, `controls.js`, `world.js`, `seabed.js`, `roads.js`, `hud.js`, audio.
+
+### Verification (Session 13)
+- `npm test`: 168 / 168 pass. `node test/smoke.mjs`: all three aircraft through the real keyboard path, 0 console errors.
+- Headless renders reviewed for each aircraft (chase / rear / side), the cruise ship at the quay, boats and wakes in the
+  lagoon, the afterburner (side view) and the paraglider canopy outline.
+- NOT yet looked at in a render: wing-tip vapour at high G, transonic vapour, spray, dust and tyre smoke, the aircraft's
+  real ground shadow over land, and the medium preset. The low preset was rendered and looks right (no MSAA, no bloom, fewer clouds). The rest run without errors; their look still needs your eyes.
+- Real-GPU timing was only a quick check through your Mac browser pane: about 3 ms per frame at the pane size, with the post
+  pipeline a small share of that. Not measured at full-screen 2x resolution on the laptop with every effect on.
+
+### Known limits / to check on your laptop
+- Headless software rendering cannot judge frame rate. If it drops below 120 fps, press `K` (medium), or open `?q=medium`.
+  The adaptive render scale should hold the refresh rate, but this is untested at full-screen retina size.
+- Aircraft shadows only fall on land. Over water the soft blob shadow is used.
+- Rear view from directly behind the jet hides most of the afterburner flame behind the fuselage; chase and side show it.
+- Cloud shadows on the ground and a time-of-day cycle are not done (the sun direction is a shared constant used by the sky,
+  water and clouds, so a cycle needs care).
+
+### Next steps (not started)
+1. Time of day (sun angle, sky and fog colour, sunset) once the sun direction is made live for sky / water / clouds / shadow.
+2. Cloud shadows moving across the land.
+3. Frame-time readout on the HUD (toggle) so tuning on the real laptop is easy.
+
+### Session 13 follow-up — black sky and sea reported
+- Cause found on the real GPU (Mac browser pane, Apple M2 Max): the `?nopost` path showed a black / navy sky and sea. The sky and
+  water shaders wrote alpha 0 (the post pipeline's "display-referred" mask) straight into the canvas, which has an alpha channel,
+  so the page background showed through. Headless Chromium composites the canvas differently and hid it. Fixed: `DISPLAY_A` in
+  `js/post.js` is `0.0` in the pipeline and `1.0` with `?nopost`; `scenery.js` (sky) and `water.js` (sea) use it.
+- Default (post pipeline) path checked on the same GPU for jet and ultralight: sky and sea render correctly, alpha 255 at the screen.
+  If the sky / sea ever looks wrong again, hard-reload first (Cmd+Shift+R) and check that all of `js/post.js`, `scenery.js`,
+  `water.js`, `main.js` come from the same session: the first sync of Session 13 and the second one differ in those files.
+- Lesson: always check alpha-sensitive changes on the real GPU, not only headless.
+
+### Session 13 follow-up 2 — sun at noon + sun glare
+- **Sun moved to 12 noon**: `SUN_DIR` in `js/scenery.js` is now due south, 48 degrees up (90 - lat 32.3 + declination -9.5 for mid-October). It was
+  south-east, about 41 degrees up. This also moves the water glitter, cloud lighting, sky disk and the aircraft's shadow (now falls due north of the aircraft).
+  Revert by putting back `new THREE.Vector3(0.55, 0.62, 0.45).normalize()`.
+- **Sun glare** (`js/post.js`, composite pass, display space so tone mapping does not flatten it): white core, warm halo, 8-point starburst, five tinted
+  lens-flare ghosts along the line through the screen centre (fade as the sun leaves the frame), and a veil that lifts and warms the whole picture when you look
+  near the sun. It also shows from just outside the frame (ghosts, sky glow).
+- **Occlusion**: a 1x1 pass samples 24 taps around the sun's screen position in the scene target's alpha (0 = sky / sea, 1 = anything solid: wings, terrain,
+  cloud puffs) and smooths it over time, so the glare fades out as a wing or a cloud covers the sun and returns smoothly.
+- `Q.glare` in the quality presets (1.0 high / medium, 0.8 low). Not drawn with `?nopost`. No new key.
+- Checked on the real GPU (Mac browser pane, Apple M2 Max) as well as headless: glare renders, alpha stays 255, no console errors. `test/_view.mjs` now accepts `vy` in a pose (climb).
+- Not done: a time-of-day control (the sun is fixed at noon), glare through the cockpit canopy glass specifically (it uses the same screen-space effect).
+
+### Session 13 follow-up 3 — aircraft models rebuilt ("cartoon but accurate")
+Request: "improve the visual models of the aircraft - cartoon but accurate, the Alphajet especially isn't close to right."
+All three keep the same visual contract (`root, bodyGroup, cockpitGroup, gearGroup, setGearT, setSurfaces, beaconMat`) and the same toon + outline look.
+
+- **Alpha Jet (`js/jet.js`, rewritten)**: built from lofted super-elliptic fuselage sections (smooth cross-sections, not primitives). Real Alpha Jet E layout:
+  shoulder-mounted swept wing (32 deg, slight anhedral, NACA-style section, hinged aileron and flap pieces), fixed rectangular side intakes under the
+  wing root, long tandem canopy (rear seat raised), low swept tailplane, tall swept fin with a tip fairing and rudder, twin jet pipes side by side, long
+  pitot boom, tricycle gear with a 3.4 m track that folds up. Livery is a placeholder red / white / blue (not a specific air force).
+  Model dimensions now follow the real aircraft: length about 11.75 m (13.2 m with the boom), span 9.1 m, height about 4.2 m. The physics strips
+  (span 10.9 m etc.) were NOT changed, so the flying span is larger than the visible span. Only the contact points moved (see below).
+- **Ultralight (`js/ultralight.js`, rewritten)**: Challenger / Kolb-style strut-braced high wing. Fabric wing is a real airfoil loft with rounded tips, rib
+  tape lines, a red leading-edge band, white tip panels and hinged ailerons (slit gaps); lofted pod with a red stripe and bubble windscreen; cowl with
+  an exhaust stack at the fx exhaust point; V lift struts with jury struts, cabane struts, tapered tail surfaces with a fin, rudder and elevator
+  that move with the controls, tail wires; two-blade tapered wooden prop with spinner; tyres (torus) on sprung main legs and a forked nose wheel.
+- **Powered paraglider (`js/paraglider.js`, canopy + pilot + motor)**: canopy is now 22 cells, each a separate strip with crisp colour at the ribs, puffed
+  out between ribs, dark air intakes under the nose, teal stabilos. Physics and the cloth deformation (brakes, collapses) are unchanged and still work on
+  the new mesh. Pilot gets a reserve container, shoulder straps, karabiners and boots; the paramotor has front and rear guard rings joined by spars,
+  engine with finned cylinder head and exhaust can, orange tank and a tapered prop.
+- **New `js/loft.js`**: the loft helpers (`loftBody`, `loftRings`, `nacaHalf` ...) moved out of `jet.js` so the ultralight reuses them.
+- **Contacts** (`js/airframes.js`, jet only): nose `[0,-1.6,-3.6]`, mains `[+-1.7,-1.6,1.3]`, tail skid `[0,-0.35,6.85]`, tips `[+-4.55,-0.06,2.3]`, nose cone
+  `[0,-0.05,-4.85]`, engine pos `[0,0.05,7.0]` to match the shorter, narrower model. `js/fx.js`: twin afterburner flames from the two nozzles, tip vapour
+  and spray from the new tip / main positions.
+- The tail skid is at the tail end of the model (z 6.85). At the first try (6.5) the jet would not rotate on takeoff in `test/smoke.mjs` (pitch 1.1 deg), so keep it there.
+- **Tools**: `test/_model.html` + `test/_models.mjs` render any model on its own from chosen angles (`CHROME=... node test/_models.mjs <outDir> '[{name, craft, az, el, dist, target, gear}]'`).
+
+#### Honest caveats
+- I had no photographs or three-views to work from. Alpha Jet length, span, height and wing area are from memory of the published figures; the finer shapes
+  (intake size, canopy line, fin planform) are my best recollection, so it will look right overall but not match every panel line. Send me a three-view or
+  photos (and say which air force livery you want, for example Patrouille de France, Belgian, Luftwaffe, Portuguese) and I will tune it.
+- The ultralight and paramotor are generic types, not a specific manufacturer's model.
+- Seen only in headless software renders (side, three-quarter, front, top, in-game chase / side / cockpit). Not yet seen on the real GPU through the Mac pane.
+
+### Session 13 follow-up 4 — vapour in the cockpit view (bug fix)
+- **Bug**: at high Mach in the cockpit view, a white vapour cloud filled the forward view. Cause: the transonic condensation puffs (Mach 0.93-1.12) were
+  given 97 % of the jet's velocity, so when the jet slowed down through Mach 1 they overtook it and drifted ahead of the cockpit camera.
+- **Fix 1** (`js/fx.js`): the condensate now stays in the air mass (35 % of the aircraft velocity, drag 3), so it is left behind the jet and cannot
+  get ahead of it. In the side view it reads as a short row of puffs hanging in the air behind the jet.
+- **Fix 2** (`js/fx.js`): all particles fade out as they get near the camera (smoke / vapour / spray / dust fully faded under 3 m, full from 9 m; flames 1.5-5 m),
+  so nothing born around the aircraft can smear across the windscreen. Chase, side and rear cameras sit 11-24 m away, so they look the same.
+- Checked in headless renders (cockpit at Mach 1 before and after, side and chase views after). `npm test` 168 / 168. Wing-tip vapour at high G keeps its old velocity;
+  if it ever shows up in the cockpit it needs the same treatment.
+
+### Session 13 follow-up 5 — Alpha Jet cockpit rebuilt (front seat, bracing matches the outside)
+Request: "redo the cockpit model to better represent the actual interior ... the HUD itself is good ... cockpit bracing that matches the external view."
+- **Eye point moved to the front seat** (`js/aircraft.js` jet camera.eye `{ up: 0.86, fwd: 2.12 }`, i.e. model (0, 0.86, -2.12)). The old eye sat 1.7 m behind the
+  pilot's seat, over the rear cockpit. `js/jet.js` exports the same point as `eye`; if you move one, move the other.
+- **Same canopy members inside and out**: the windscreen-base bow, the windscreen / canopy arch (now at z -2.80), the bow between the seats, the rear bow, the sill rails and the
+  new windscreen quarter-pillars are built from one helper (`bowTube` / `railTube` over the same `CAN` loft) for both the exterior and the cockpit (inside version a little heavier, set inside the glass).
+  The exterior canopy was reshaped to suit: taller windscreen (apex 1.20 at z -2.80), base at z -3.55, helmets moved to the front seat position.
+  The windscreen arch sits about 28 degrees above the eye line, so it frames the HUD instead of cutting through the pitch ladder.
+- **New interior** (`cockpitGroup` = `frameGroup` + `panelGroup`): padded glare shield with piped lip, the gauge canvas (unchanged texture) in a bezel with a caution-lamp strip, left (engine) and right (fuel / hydraulics / oxygen)
+  sub-panels with static dials, side consoles and coaming, throttle quadrant (two levers), a switch row and caps, centre stick, two rear-view mirrors on the windscreen arch, and a very faint canopy-glass tint.
+- **F2 (HUD only) view** now keeps the canopy bracing and glare shield (without the instrument panel); before it showed nothing but the sky. `wrapJet.applyView` shows `panelGroup` only in the F1 cockpit view.
+- **HUD overlay** unchanged. `test/_view.mjs` gained `view: 'hud'` and `nohud: true` (hides the 2D HUD canvas so you can judge the 3D cockpit).
+- Checked in headless renders (F1 and F2, with and without the HUD overlay; outside views of the canopy). `npm test` 168 / 168; smoke test passes (one run in two stopped on the jet takeoff check, 82 ft instead of > 90 ft, and passed again on repeat at 125 ft; I could not reproduce the failure, so keep an eye on it).
+- Not done: the ultralight and paraglider cockpit views were not changed (the ultralight's cabane struts already match its exterior). Not yet seen on the real GPU. Details such as the panel layout are generic, not copied from a real Alpha Jet panel: send reference photos for an accurate layout.
+
+## Session 13 follow-up 6 — BAC Lightning F6 added as a fourth aircraft (Claude)
+
+Request: "add a fourth aircraft - a BAC Lightning F6 for more challenge. Make sure to customise the cockpit view from real photos."
+Pick it on the menu or use `?aircraft=lightning`. It is the hard-mode jet: heavy, fast, thirsty and draggy on the approach.
+
+### Flight model (`js/flightModel.js` + `LIGHTNING` in `js/airframes.js`)
+The unified 6-DoF model gained four OPTIONAL airframe features. They are off for the Alpha Jet, ultralight and paraglider, whose behaviour is unchanged (the existing tests pass untouched).
+- `atmosphere: true` — ISA density and speed of sound with altitude; jet thrust lapses as `sigma^lapse` and gets a small ram-rise with Mach. New state: `rho`, `eas`; `mach` uses the local speed of sound. The ASI on the Lightning reads equivalent airspeed.
+- `compress: { area, cdw }` — transonic wave-drag table (Cd vs Mach) applied along the airflow, so Mach 1 is a wall at sea level and easy at altitude.
+- `fuel: { capacity, start, idle, mil, ab }` — kg/s at idle, military power and reheat (thin air burns less). Zero fuel zeroes thrust and raises a `flameout` event. New state: `fuel`, `fuelFrac`.
+- `control.rollFeel: { q0 }` — aileron gearing at high dynamic pressure, so roll rate does not run away at 500 kt.
+Airframe: 16.5 t (mid-sortie), 44 m2 cropped delta (60 deg), two Avons at 2 x 56 kN dry / 2 x 73 kN reheat, tricycle gear with a narrow 3.7 m track and 2.1 m long legs, CG at z 1.7.
+Calibration findings (headless, `test/_cal_lightning.mjs`):
+- Static stability: the first CG (z 2.0) was unstable (dCm/dalpha +0.014); moving it to z 1.7 gave -0.20 per rad.
+- Rotation: needed more elevator gain (-0.24 to -0.38) and the mains moved forward (z 2.9 to 2.5): rotate 150 kt, lift off about 183 kt after about 550 m.
+- Roll: aileron gain 0.30, roll inertia 32,000, plus `rollFeel`: about 150 deg/s at 250 kt, about 280 deg/s peak at 400 kt.
+- g: feel q0 9,500 gives about 7.5 g at 500 kt (was 12).
+- Top speed: wave drag and `ramK` 0.34 give Mach 1.10 at sea level and about Mach 1.9 at 36,000 ft in reheat.
+- Approach: wing efficiency 0.38 and gear drag cda 1.7 make 170 kt on a 3 deg glide need about 20 % throttle; hands-off it is stable (slow phugoid), but the stick is sensitive in the flare, and holding the nose up after touchdown matters (let go at 150 kt and the nose wheel crashes as a hard landing).
+
+### Model (`js/lightning.js`, new)
+Exterior from lofted sections and real wing profiles: kinked-leading-edge delta with flaps and ailerons, two Avon pipes stacked vertically, round intake with polished lip and olive shock cone, deep fuselage, ventral pack, low all-moving tailplane with anhedral (the whole surface pivots), tall fin with rudder and tricolour flash, two Red Top missiles, long single-wheel mains that fold inwards, twin-wheel nose leg. Natural metal with roundels. It reuses the helpers now exported from `js/jet.js` (`mat`, `barBetween`, `surfacePatch`, `hingedPatch`, `fixedPatch`). Everything follows the same visual contract as the Alpha Jet (`bodyGroup`, `cockpitGroup`, `panelGroup`, `gearGroup`, `eye`, `setGearT`, `setThrottleGlow`, `setSurfaces`, `beaconMat`), so `wrapJet`, the F1 / F2 / F5 views and the toon outline pass work unchanged.
+
+### Cockpit (modelled from reference photos)
+Five reference photos of the Lightning F.6 office were studied (Hyperscale and Large Scale Planes walkarounds, MiGFlug and Wikimedia Commons cockpit photos). Features taken from them:
+- matt-black instrument panel; hooded radar scope at top centre, tucked under the glare shield so it does not block the HUD;
+- the large-dial flight-instrument block below it (this is the live gauge canvas: ASI, attitude, altitude, heading, VSI);
+- a 3 x 3 cluster of small round dials (engines, oil, hydraulics, oxygen) and a lamp matrix either side of the scope;
+- left and right side panels (twin-engine instruments; fuel and systems);
+- heavy windscreen frame with a flat front panel: arch, two pillars and a base bow, the SAME members inside and out;
+- thick canopy rim with a yellow-and-black stripe; two small mirrors on the arch;
+- left console with the two throttle levers, right console with a white slatted vent grille, a round dial and a toggle-switch panel; stick; tan floor; black seat with a tan cushion.
+The eye is at (0, 1.42, -2.45); the windscreen arch sits about 24 deg above the eye line. F2 (HUD view) keeps the bracing and glare shield without the panel.
+
+### Wiring
+- `js/aircraft.js`: new `lightning` entry (airframe, visual, starts, camera, HUD scales with Mach, fuel, gauges, hints, crash text, tips). `AIRCRAFT_ORDER = [jet, lightning, ultralight, ppg]`.
+- `index.html` / `styles.css`: a fourth menu card (delta icon) and a 4-column card grid.
+- `js/fx.js`: Lightning spec (two stacked nozzles, tall mains, bigger flame, puff region); `SPEC[craft.def.id] || SPEC[kind]`.
+- `js/main.js`: FUEL tag in the top bar, LOW FUEL and FLAME-OUT flashes, indicated (equivalent) airspeed for atmosphere airframes.
+- `test/keys.mjs`: used `this.id !== 'jet'` where it meant "is a jet"; now uses `AIRFRAMES[id].kind`.
+
+### Tests
+- New `test/lightning.test.mjs` (28): atmosphere, EAS, top speeds (Mach 1.1 at sea level, 1.7-2.0 at 36,000 ft), fuel burn rates, flame-out, g limit, roll rates, trim, approach power, take-off, landing and rollout, hard landing, gear-up.
+- `test/aerobatics.test.mjs` +10 (Lightning loop, Immelmann, roll both ways, stall, spin); `test/map.test.mjs` +2 (stands on its wheels, air start flies level hands-off); `test/smoke.mjs` has a Lightning section (menu card, runway, fuel tag, reheat roll, rotation, gear, cockpit camera lock).
+- `npm test` now runs six suites: 35 + 28 + 43 + 45 + 31 + 26 = 208 tests pass.
+- Full browser smoke test (`CHROME=<chromium> node test/smoke.mjs`, all four aircraft) ends `SMOKE OK`, 0 console errors. It takes ~13 min under software rendering and dies if another Chromium job runs alongside; the jet take-off-rotation check is occasionally flaky (passes on rerun).
+- `test/_model.html` (model viewer) knows `lightning`.
+
+### Known limits
+- Models and cockpit were checked in headless renders only (SwiftShader), not on the real GPU.
+- The cockpit is built from five photos; the dial contents are generic, not copied from a real panel.
+- Fuel burns but the aircraft mass stays constant. No drag chute, no airbrake visual, no squadron livery.
+- Mach effects (wave drag, thrust lapse, EAS) exist for the Lightning only; the other three still fly in sea-level air.
+
+## Session 14 (2026-10-17) — Bermuda reef atoll + real water colours (Claude)
+User request: "accurately represent the Bermuda reef atoll on the map with water colours that show the actual colour in that
+location. Amend the scenery to better reflect the ocean reality of Bermuda."
+Backups of the three files touched: `_backup_before_reef_colours/`. Visual only; flight model untouched.
+
+What looked wrong (top-down + low-level renders of Session 12): the rim reef was a 4 km wide dark carpet with a neon-cyan
+halo, the lagoon was mostly dark seagrass "continents", shallow sand glowed pure cyan (red absorption too strong), there was
+no line of breakers on the outer reef, and harbours / the Great Sound looked identical to open ocean.
+
+### `js/seabed.js`
+- The rim reef is now zoned by distance in from the platform's outer slope (the 14 m contour of the source grid):
+  reef crest 1-2.5 m on the outer edge (solid coral), fore-reef terrace 2.5-6 m (patchy, thinning inwards), sandy back-reef
+  6-10 m, plus a short fore-reef drop-off just outside the crest. Real platform shape is unchanged.
+- Lagoon patch reefs are now scattered round heads 45-155 m across on a sandy floor (denser near the rim) instead of large
+  noise continents. Seagrass is rarer in the open lagoon and thickest in the enclosed sounds and harbours.
+- New per-cell layers: `turb` (enclosure = land within ~1.5 km: Great Sound, harbours, Castle Harbour, St George's),
+  `pink` (pink-sand bottom within ~450 m of exposed south-shore beaches), `rimCrest` + `rimEdge` (breaker zone on the rim).
+- Surf: breakers along the rim crest (stronger where the swell reaches it); general reef-flat surf only where < 5.5 m deep.
+
+### `js/water.js`
+- Colour model retuned to satellite true-colour: red absorption 0.27 -> 0.15 /m so shallow sand reads pale aqua, not neon;
+  depth ramp pale turquoise (shallows) -> clear azure (20-30 m platform slope) -> deep Sargasso indigo (beyond the drop-off).
+- Enclosed harbour / sound water loses blue faster and turns green (`turb`); south-shore sand is pink (`pink`).
+- Reef / seagrass / sand palettes: brown-olive coral, darker green seagrass, creamy sand; less grain.
+- Rim breakers: broken white band on the crest and wave lines rolling in across the terrace, parallel to the reef edge.
+- Sargasso Sea: golden-brown sargassum weed in wind-aligned streaks on the deep water off the platform (near-field only).
+- New texture `seaTex3` (RGBA8: turb, pink, rimEdge, rimCrest).
+
+### Tests
+- `test/water.test.mjs`: the "rim-reef flats >= 5,000 cells" check became "rim reef exists (>= 1,500 sampled cells)" because
+  the rim is a thin crest now, not a 4 km carpet. Still 26 checks; `npm test` = 208, all pass. Seabed build ~1.9 s.
+- Renders reviewed (headless Chromium): whole-atoll overview (before / after), lagoon, north rim from inside and outside,
+  south shore beaches, Great Sound, west rim, `?lowq&q=low`.
+
+### Known limits
+- No real reef survey or satellite data was reachable (allow-listed network): colours come from known Bermuda appearance and
+  the existing 100 m depth grid. The rim crest, patch reefs, seagrass, pink sand and harbour clarity are rule-based, not surveyed.
+- The deep pocket inside the west rim and the "hole" in the Great Sound are in the source depth grid and were left as they are.
+- Seen only in headless software renders, not on the real GPU.
+
+## Session 15 (2026-10-17/18) — real reef, depth, colour and navigation data (Claude)
+
+Request: with open web access working, replace the rule-based reefs and guessed colours with real data on Bermuda's reefs and navigation.
+
+### What changed
+- **Real depth** (`data/sbDepth.bin.gz`, 50 m, 0.1 m units): the Government 5 m depth contours (6.1 M densified vertices) solved into a surface by Laplace
+  interpolation (pyamg), with land (0 m), boiler reefs (1 m) and the rim-reef polygon (1.2-4.6 m crest profile) held fixed. Replaces the blurry 100 m grid inside the box.
+- **Real reef / seagrass maps** (`data/sbBenthic.bin.gz`, RGBA8 at 50 m = reef cover, seagrass, rim-reef polygon, distance in from the outer edge). The reef-zone polygons NEST
+  (the "Fore Reef" polygon is the whole platform), so they are combined: rim + boiler + lagoonal patch reefs + terrace (0.55). Seagrass = the 1997 survey beds. The rim crest/surf bands now follow the real rim polygon.
+- **Real water colour** (`data/wcolor.bin.gz`, RGB8 at 25 m): Sentinel-2 L2A median of 10 clear scenes. L2A is over-corrected over water (negative, spectrally flat error that differs per scene),
+  so each scene is shifted to a clear-water reference at open-ocean points before the median; then a 60x60 table maps (B02, B03) to display colour (`tools/real/fit_lut.py`). The earlier
+  "pale aqua lagoon" was wrong: the real lagoon is a rich mid-blue with bright turquoise reef bands and shoals; the sounds are greener, the deep ocean dark navy.
+- **water.js**: new `seaTex4` (colour map) blended at 92-98 % over the optical model (the model keeps sun-angle lighting, caustics, bed texture, foam); a domain warp hides the 25 m texels up close;
+  a touch of cobalt in deep water; surveyed wrecks as dark hull shadows on the bottom (positions real, size and heading made up per wreck). Falls back to the old look without the layers.
+- **seabed.js**: `world.real` branch uses the real depth / reef / grass / rim data; the sea state (swell shadowing, wind fetch, surf), turbidity and pink sand are still computed.
+- **Navigation** (`data/navaids.json`, `js/seamarks.js`): 241 marks (can / cone / pillar / cardinal buoys, channel stakes, beacons, towers) with real colours, topmarks and light characteristics
+  (64 lit; flash groups and periods parsed from the chart text and blinked); lamps grow with distance so a flashing light carries from kilometres. 38 wrecks, ~6,000 moorings (one instanced mesh),
+  and **ferries** (`js/life.js`, 4 hulls shuttling on the real ferry-route lines with a dwell at each end). The two real lighthouses were already landmarks and are not duplicated.
+- **Tools**: `tools/real/` holds the whole pipeline (README lists sources). `data/ATTRIBUTION.txt` updated.
+- **Tests**: `test/water.test.mjs` 26 -> 43 (real layers, colour sanity, rim crest depth, patch reefs, nav data, light patterns); three procedural-only expectations were loosened for real data
+  (shore profile, seagrass exposure, lagoon seagrass). `npm test` = 225 pass (35 + 28 + 43 + 45 + 31 + 43).
+- Checked in headless renders (overview, lagoon, rim, south shore, harbour, sounds, buoys, towers, wrecks, moorings, ferries). Old files backed up in `_backup_before_real_data/`.
+
+### Known limits
+- Licence: the Bermuda ArcGIS feature services do not state a licence in their metadata (confirm before redistributing the baked files). The colour table was fitted against the EOX s2cloudless-2020 mosaic
+  (CC BY-NC-SA) as a reference only; no EOX pixels are shipped, but re-fit against your own reference if that matters.
+- Data size: `data/` grew by about 6 MB (wcolor 4.2 MB, sbDepth 1.4 MB).
+- Wreck size and heading are not surveyed. Seagrass is the 1997 survey (beds have moved). The satellite shows a snapshot (median of 2022-2026), including some sun-glint/turbidity residue.
+- `world.height()` (physics) still uses the old 100 m grid, so landings on water follow that, not the new depth.
+- Seen only in headless software renders, not on the real GPU. The first load decodes about 6 MB more data.
+- Ideas: dive sites / coral-cover layers (downloaded but unused), shipping lanes for the cruise ship, night lights and glow on the nav lamps, use the breaker line for surf.
+
+## Session 16 (2026-10-18) — proposal: frame rate at altitude + close-range detail (Claude)
+Investigation only: no sim code was changed. The full proposal is a doc ("Bermuda Skies: performance and close-range detail proposal"); decisions are waiting on Alex.
+- **What is drawn (headless, after culling):** about 270–290 draw calls, 1.7–1.8 M triangles at 800–9,000 m, 2.64 M at 150 m. At altitude about 1.5 M of 1.7 M triangles come from four systems with no distance simplification: buildings 472 k (`buildBuildings`: 3 InstancedMeshes, one bounding sphere, 21,203 buildings), palms 451 k (`buildPalms`: two global InstancedMeshes, never range-culled), terrain 451 k (`buildTerrainMesh`: 141 chunks of 41×41 vertices, no LOD), moorings 119 k (`seamarks.js`, about 6,000 × 20 triangles). Trees are already range-culled (4 k at altitude, 746 k at 150 m, 7.1 M exist). Shadows only from aircraft, below 330 m. Ocean shader loops already gated (12 km / 7 km).
+- **Likely cost at altitude is pixels** (about 7.7 M px at dpr 2, MSAA 4x, HDR, 5-level bloom, ocean across most of the screen). Not provable in a software renderer.
+- **Why low flying feels flat:** land texture 6 m/texel plus noise multiplier, terrain vertices every 25 m from a 24 m grid, trees are one flat-shaded icosahedron, no ground cover, buildings are plain boxes. Water is the strongest layer.
+- **Proposed phases:** 0 performance overlay (frame ms, calls, triangles, per-system switches, GPU timers); 1 palm / mooring / building distance rules plus altitude-aware MSAA, bloom and resolution; 2 ground detail layer per land class, ground cover, shoreline; 3 terrain LOD then finer near terrain (keep `meshHeight()` identical for wheels and feet); 4 proper trees and building detail; 5 near shadows and per-preset tuning.
+- **Decisions asked of Alex:** target display and fps, aircraft priority, MSAA off at altitude, generated vs baked textures, cartoon vs more realistic texture style.
+- **Caveat:** all numbers are from CPU software rendering. Counts are exact, timings were too noisy to use, no frame-rate gain is promised before phase 0.
+- Cloud-only tooling: `prof.mjs` (drawn triangles per system by altitude), `cam.mjs` (free-camera renders), `lowshots/` (four low-altitude reference renders).

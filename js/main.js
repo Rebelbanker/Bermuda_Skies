@@ -18,12 +18,21 @@ import { UI } from './ui.js';
 import { AIRCRAFT } from './aircraft.js';
 import { makeSticks, mapKeys } from './controls.js';
 import { qRotate, qRotateInv, clamp } from './math3d.js';
+import { createPost, PRESET_ORDER } from './post.js';
+import { createFx, createAircraftFx } from './fx.js';
+import { toonifyAircraft, outlineUniforms, createShadowRig } from './look.js';
+import { buildLife } from './life.js';
+import { SUN_DIR } from './scenery.js';
 
 const MAG_VAR_W = 14;   // magnetic variation at Bermuda, degrees west (magnetic = true + 14)
 
 // ---------- renderer / scene ----------
 const container = document.getElementById('game');
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+// Post-processing (post.js: HDR + MSAA offscreen render, bloom, grade, vignette, adaptive resolution) is on by
+// default; ?nopost renders straight to the screen like before. ?q=low|medium|high picks a quality preset.
+const URLQ = new URLSearchParams(location.search);
+const USE_POST = !URLQ.has('nopost');
+const renderer = new THREE.WebGLRenderer({ antialias: !USE_POST, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -46,10 +55,23 @@ try {
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.3, 60000);
 
+const post = USE_POST ? createPost(renderer, scene, camera, { sunDir: SUN_DIR, quality: ['high', 'medium', 'low'].includes(URLQ.get('q')) ? URLQ.get('q') : (/[?&]lowq\b/.test(location.search) ? 'low' : 'high') }) : null;
+function renderFrame(dt) { if (post) post.render(dt); else renderer.render(scene, camera); }
+
 scene.add(buildTerrainMesh());
 const scenery = buildScenery(scene);
 loadMsg.remove();
 const blobShadow = makeBlobShadow(scene);
+// quality presets drive the scenery too (cloud count, MSAA-dependent edge fading, ...)
+const life = buildLife(scene, scenery.ocean);  // birds, boats, cruise ship (js/life.js)
+const fx = createFx(scene);                    // particles: afterburner, vapour, spray, dust (js/fx.js)
+const shadows = createShadowRig(renderer, scene, scenery.sun, SUN_DIR);   // real sun shadow under the aircraft (js/look.js)
+shadows.markReceivers();
+if (post) {
+  post.onQuality((Q) => { scenery.setQuality(Q, Q.msaa > 0); fx.setQuality(Q); life.setQuality(Q); shadows.setSize(Q.shadowSize); });
+  scenery.setQuality(post.Q, post.Q.msaa > 0); fx.setQuality(post.Q); life.setQuality(post.Q); shadows.setSize(post.Q.shadowSize);
+} else scenery.setQuality({ clouds: 1 }, true);
+const shadowsOn = () => (post ? post.Q.shadows : true);
 
 // ---------- settings (per-browser convenience) ----------
 const settings = { invertPitch: false, aircraft: 'jet', assist: false };
@@ -77,6 +99,14 @@ function getCraft(id) {
   gaugeCanvas.width = 1024;
   gaugeCanvas.height = 432;
   const visual = def.makeVisual({ gaugeCanvas });
+  // cartoon look: banded toon shading + a bold outline on the exterior (the cockpit interior and the paraglider's
+  // animated, vertex-coloured canopy keep their own materials; the canopy still gets an outline)
+  const inCockpit = (m) => { for (let o = m.parent; o; o = o.parent) if (o === visual.cockpitGroup) return true; return false; };
+  toonifyAircraft(visual.root, {
+    skip: inCockpit,
+    keep: (m) => !!m.geometry.attributes.color,
+    shareHull: (m) => !!m.geometry.attributes.color,
+  });
   visual.root.visible = false;
   scene.add(visual.root);
   const c = {
@@ -86,6 +116,7 @@ function getCraft(id) {
     starts: def.starts(),
     gaugePanel: new GaugePanel(gaugeCanvas, def.gauges),
   };
+  c.fx = createAircraftFx(fx, c);
   crafts[id] = c;
   return c;
 }
@@ -116,6 +147,7 @@ let state = 'menu';           // menu | fly | paused | crashed
 let view = 'chase';           // cockpit | hud | rear | chase | side
 let lastMode = 'ground';      // ground | air
 let gearAnim = 0;             // 0 down, 1 up
+let lowFuelWarned = false;
 let crashTimer = 0;
 let crashShown = false;
 let menuT = 0;
@@ -138,7 +170,7 @@ window.__bs = {
   get model() { return model; }, get jet() { return craft.visual; }, get aircraft() { return craft.id; },
   get craft() { return craft; },
   selectAircraft: (id) => selectAircraft(id),
-  settings, scene, camera, renderer, scenery,
+  settings, scene, camera, renderer, scenery, post, life,
 };
 
 function hudResize() {
@@ -223,6 +255,18 @@ function qToWorld(q, v, out) {
   return out;
 }
 
+// real sun shadow under the aircraft (js/look.js); fades out between 220 m and 330 m AGL where the blob shadow takes over
+let realShadowK = 0;
+function updateSunShadow(x, y, z) {
+  const gH = craft.def.groundHeight(x, z);
+  const agl = y - Math.max(gH, 0) - craft.def.gearH;
+  const cockpit = view === 'cockpit' || view === 'hud';
+  shadows.setHalf(craft.def.kind === 'jet' ? 26 : 15);
+  shadows.update({ x, y, z }, Math.max(gH, 0), agl, shadowsOn() && !cockpit && state !== 'crashed', 330);
+  realShadowK = Math.min(1, Math.max(0, (330 - agl) / 110));
+  if ('intensity' in scenery.sun.shadow) scenery.sun.shadow.intensity = realShadowK;
+}
+
 // cheap fake shadow: radial sprite pinned to terrain (or sea surface)
 function updateBlobShadow(x, y, z, hidden) {
   if (hidden) { blobShadow.visible = false; return; }
@@ -233,7 +277,8 @@ function updateBlobShadow(x, y, z, hidden) {
   const hAbove = Math.max(0, y - shadowY);
   const altFade = clamp(1.15 - hAbove / 420, 0, 1);       // fades out by ~460 m AGL
   const waterFade = overWater ? clamp(1 + gH / 25, 0, 1) : 1; // fades out over deep water
-  const o = 0.5 * altFade * waterFade;
+  const real = shadows.active && !overWater ? realShadowK : 0;       // the real sun shadow takes over on land
+  const o = 0.5 * altFade * waterFade * (1 - real);
   if (o < 0.02) { blobShadow.visible = false; return; }
   blobShadow.visible = true;
   blobShadow.position.set(x, shadowY, z);
@@ -351,6 +396,12 @@ function readControls(s2, inp, dt) {
   if (input.pressed('KeyH', { shift: true })) hudBright = Math.max(0.25, hudBright - 0.15);
   if (input.pressed('KeyD')) { declutter = (declutter + 1) % 3; flash(['HUD FULL', 'HUD DECLUTTER', 'HUD MINIMAL'][declutter], 1.0); }
 
+  // QUALITY (K): high -> medium -> low (post.js presets: resolution cap, MSAA, bloom, shadows, clouds, scenery life)
+  if (post && input.pressed('KeyK')) {
+    const next = PRESET_ORDER[(PRESET_ORDER.indexOf(post.preset) + 1) % PRESET_ORDER.length];
+    post.setQuality(next);
+    flash(`GRAPHICS: ${next.toUpperCase()}`, 1.4);
+  }
   if (input.pressed('KeyM')) audio.setMuted(!audio.muted);
   if (input.pressed('Slash')) ui.toggleHelp();
   if (input.pressed('KeyR')) startGame(lastMode);
@@ -367,12 +418,13 @@ function frame(now) {
   // fps meter — real elapsed time (the capped dt made it read >= 20 fps forever)
   fpsAcc += 1; fpsTimer += rawDt;
   if (fpsTimer >= 0.5) {
-    ui.setFps(Math.round(fpsAcc / fpsTimer));
+    ui.setFps(Math.round(fpsAcc / fpsTimer), post ? `${post.preset}${post.scale < 0.995 ? ' ' + Math.round(post.scale * 100) + '%' : ''}` : 'no post');
     fpsAcc = 0; fpsTimer = 0;
   }
 
   update(Math.min(0.05, rawDt));   // physics/camera step (capped: slow frames slow the sim)
-  renderer.render(scene, camera);
+  if (post) post.adapt(rawDt, state === 'fly' || state === 'menu');
+  renderFrame(rawDt);
 }
 
 // One game tick: input -> physics -> camera -> HUD. (No rendering, so the
@@ -398,7 +450,9 @@ function update(dt) {
     vis.root.quaternion.set(s.q.x, s.q.y, s.q.z, s.q.w);
     vis.applyView('chase');
     vis.update(s, dt, t);
+    updateSunShadow(s.vpos.x, s.vpos.y, s.vpos.z);
     updateBlobShadow(s.vpos.x, s.vpos.y, s.vpos.z, false);
+    outlineUniforms.pxWorld.value = 2 * Math.tan(camera.fov * Math.PI / 360) / window.innerHeight;
     hud.clear();
   }
 
@@ -410,10 +464,17 @@ function update(dt) {
     // ----- physics (time compression: the model substeps internally)
     model.step(dt * timeScale);
 
+    if (timeScale === 1) craft.fx.update(dt, s2, s2.events);
+
     // events -> audio
     for (const ev of s2.events) {
       if (ev.type === 'touchdown') audio.touchdown(ev.vy);
       else if (ev.type === 'splash') audio.splash();
+      else if (ev.type === 'flameout') flash('FLAME-OUT · NO FUEL · GLIDE FOR THE RUNWAY', 4);
+    }
+    if (s2.fuel !== undefined && !s2.crashed) {                   // fuel warning (airframes with a fuel load)
+      if (s2.fuelFrac < 0.15 && s2.fuel > 0 && !lowFuelWarned) { lowFuelWarned = true; flash('LOW FUEL · BINGO · RETURN TO BASE', 3); }
+      else if (s2.fuelFrac > 0.2) lowFuelWarned = false;
     }
 
     if (s2.crashed) {
@@ -435,7 +496,8 @@ function update(dt) {
       vis.beaconMat.color.setHSL(0, 0.95, (Math.sin(t * 6) > 0 ? 0.85 : 0.12));
     }
 
-    // ----- blob shadow
+    // ----- shadows: the real sun shadow (low, over land) and the blob (high, or over the sea)
+    updateSunShadow(s2.vpos.x, s2.vpos.y, s2.vpos.z);
     updateBlobShadow(s2.vpos.x, s2.vpos.y, s2.vpos.z, s2.crashed);
 
     // ----- camera
@@ -505,6 +567,8 @@ function update(dt) {
       camera.updateProjectionMatrix();
     }
 
+    outlineUniforms.pxWorld.value = 2 * Math.tan(camera.fov * Math.PI / 360) / window.innerHeight;
+
     // ----- HUD + gauges
     // uB = world up vector in the body frame. With nose-up pitch θ it is
     // (0, cosθ, −sinθ), so asin(uB.z) = −θ. Negate for the AI convention:
@@ -518,7 +582,7 @@ function update(dt) {
     heading = (heading + 360) % 360;
     heading = (heading + MAG_VAR_W + 360) % 360;      // HUD shows magnetic heading (Bermuda ~14°W) so TXKF reads 12/30
     const velB = qRotateInv(s2.q, s2.vel);
-    const speedKt = s2.speed * 1.94384;
+    const speedKt = (def.airframe.atmosphere ? s2.eas : s2.speed) * 1.94384;      // indicated (equivalent) airspeed on the altitude airframes
     const altFt = s2.pos.y * 3.28084;
     const gH = def.groundHeight(s2.vpos.x, s2.vpos.z);
     const aglFt = (s2.vpos.y - def.gearH - Math.max(gH, 0)) * 3.28084;
@@ -562,7 +626,8 @@ function update(dt) {
 
     const viewName = { cockpit: def.kind === 'ppg' ? 'PILOT' : 'COCKPIT', hud: 'HUD', rear: 'REAR', chase: 'CHASE', side: 'SIDE' }[view];
     const gearTag = def.kind === 'jet' ? ` · GEAR ${s2.gearDown ? 'DN' : 'UP'}` : ` · ${def.label}`;
-    ui.setTopRight(`${viewName}${gearTag}${timeScale > 1 ? ` · TIME x${timeScale}` : ''} · ${lastMode === 'ground' ? def.groundTag : 'EN ROUTE'}`);
+    const fuelTag = s2.fuel !== undefined ? ` · FUEL ${Math.round(Math.max(0, s2.fuelFrac) * 100)}%` : '';
+    ui.setTopRight(`${viewName}${gearTag}${fuelTag}${timeScale > 1 ? ` · TIME x${timeScale}` : ''} · ${lastMode === 'ground' ? def.groundTag : 'EN ROUTE'}`);
   }
 
   if (state === 'crashed') {
@@ -615,8 +680,24 @@ function update(dt) {
     });
   }
 
+  // post-processing look: G-force vignette (blackout on a hard pull, red tint on negative G)
+  if (post) {
+    const f = post.fx;
+    let vigT = 0.12, blackT = 0, redT = 0;
+    if (state === 'fly' || state === 'paused') {
+      const g = model.state.gLoad;
+      vigT = 0.12 + clamp((g - 1.5) / 6, 0, 1) * 0.3;
+      blackT = Math.pow(clamp((g - 5) / 4, 0, 1), 1.5) * 0.8;
+      redT = clamp((-g - 0.3) / 2.5, 0, 1);
+    }
+    const k = Math.min(1, dt * 2.5);
+    f.vig += (vigT - f.vig) * k; f.blackOut += (blackT - f.blackOut) * k; f.redOut += (redT - f.redOut) * k;
+  }
+
   // scenery animation
-  scenery.update(t, dt, camera.position);
+  fx.update(state === 'paused' ? 0 : dt);
+  life.update(state === 'paused' ? 0 : dt, camera.position);
+  scenery.update(t, dt, camera.position, camera);
 
   input.endFrame();
 }
@@ -629,12 +710,12 @@ requestAnimationFrame(frame);
 window.__bs.advance = (seconds, step = 1 / 30) => {
   const n = Math.max(1, Math.round(seconds / step));
   for (let i = 0; i < n; i++) update(step);
-  renderer.render(scene, camera);
+  renderFrame(step);
 };
 
 // ---------- resize ----------
 window.addEventListener('resize', () => {
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  if (post) post.setSize(window.innerWidth, window.innerHeight); else renderer.setSize(window.innerWidth, window.innerHeight);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   hudResize();

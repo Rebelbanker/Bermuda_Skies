@@ -98,16 +98,16 @@ export const ALPHA_JET = {
   ],
   // stalled-wing autorotation (see flightModel.js): strength vs AoA (deg), spin rate it settles to
   spinModel: { k: 0.25, wEq: 0.25, alpha: [[16, 0], [22, 0.5], [28, 1], [45, 1], [60, 0.3], [75, 0]] },
-  engine: { type: 'jet', thrust: 26500, idle: 0.06, spoolUp: 3.2, spoolDown: 1.6, abFactor: 1.5, pos: [0, 0.05, 7.6], dir: [0, 0, -1] },
+  engine: { type: 'jet', thrust: 26500, idle: 0.06, spoolUp: 3.2, spoolDown: 1.6, abFactor: 1.5, pos: [0, 0.05, 7.0], dir: [0, 0, -1] },
   leverRate: 2.5,
   contacts: [
-    { name: 'nose', type: 'wheel', pos: [0, -1.6, -4.1], k: 70000, c: 7000, travel: 0.3, roll: 0.02, side: 0.7, steer: 0.55, retract: true },
-    { name: 'mainR', type: 'wheel', pos: [0.95, -1.6, 1.35], k: 170000, c: 20000, travel: 0.35, roll: 0.02, side: 0.8, brake: 0.55, retract: true },
-    { name: 'mainL', type: 'wheel', pos: [-0.95, -1.6, 1.35], k: 170000, c: 20000, travel: 0.35, roll: 0.02, side: 0.8, brake: 0.55, retract: true },
-    { name: 'tail', type: 'skid', pos: [0, -0.35, 7.4], k: 60000, c: 9000, travel: 0.3, roll: 0.5, side: 0.5, crashVy: 4.5, crash: 'terrain' },
-    { name: 'tipR', type: 'hard', pos: [5.5, 0.12, 2.7], crash: 'wings-off' },
-    { name: 'tipL', type: 'hard', pos: [-5.5, 0.12, 2.7], crash: 'wings-off' },
-    { name: 'noseCone', type: 'hard', pos: [0, 0, -7.4], crash: 'terrain' },
+    { name: 'nose', type: 'wheel', pos: [0, -1.6, -3.6], k: 70000, c: 7000, travel: 0.3, roll: 0.02, side: 0.7, steer: 0.55, retract: true },
+    { name: 'mainR', type: 'wheel', pos: [1.7, -1.6, 1.3], k: 170000, c: 20000, travel: 0.35, roll: 0.02, side: 0.8, brake: 0.55, retract: true },
+    { name: 'mainL', type: 'wheel', pos: [-1.7, -1.6, 1.3], k: 170000, c: 20000, travel: 0.35, roll: 0.02, side: 0.8, brake: 0.55, retract: true },
+    { name: 'tail', type: 'skid', pos: [0, -0.35, 6.85], k: 60000, c: 9000, travel: 0.3, roll: 0.5, side: 0.5, crashVy: 4.5, crash: 'terrain' },
+    { name: 'tipR', type: 'hard', pos: [4.55, -0.06, 2.3], crash: 'wings-off' },
+    { name: 'tipL', type: 'hard', pos: [-4.55, -0.06, 2.3], crash: 'wings-off' },
+    { name: 'noseCone', type: 'hard', pos: [0, -0.05, -4.85], crash: 'terrain' },
     { name: 'bellyF', type: 'hard', pos: [0, -0.72, -2.0], crash: 'gear-up' },
     { name: 'bellyA', type: 'hard', pos: [0, -0.62, 2.0], crash: 'gear-up' },
   ],
@@ -121,6 +121,91 @@ export const ALPHA_JET = {
     autothrottle: false,
   },
   limits: { hardLandVy: 3.8, bankCrash: 0.4, gMax: 8, gMin: -4, slopeCrash: 0.25, slopeCrashSpeed: 25 },
+};
+
+// =============================================================================================
+// ENGLISH ELECTRIC / BAC LIGHTNING F.6 — the challenge aircraft. 44.1 m² cropped delta (60° LE sweep, 10.6 m span),
+// two Rolls-Royce Avon 301R stacked in the fuselage: 2 × 56.4 kN dry, 2 × 72.8 kN with reheat. Loaded ~18.6 t;
+// the game flies it at a mid-sortie 16.5 t. Mach 2 at altitude, 20,000 ft/min climb, ~10 minutes on reheat.
+// It takes the sea-level air of the other aircraft PLUS the real atmosphere (density, speed of sound, thrust lapse)
+// and a transonic drag rise, because Mach 2 means nothing without them (see `atmosphere` / `compress`).
+// Landing is the hard part: ~170 kt on the approach, the nose well up, the engine still on, a narrow-track gear.
+// =============================================================================================
+export const LIGHTNING = {
+  id: 'lightning', kind: 'jet', name: 'English Electric Lightning F6',
+  mass: 16500,
+  inertia: { x: 190000, y: 205000, z: 32000 },        // pitch, yaw, roll (kg·m²)
+  cg: [0, 0, 1.7],
+  span: 10.6,
+  downwash: 0.12,
+  atmosphere: true,
+  compress: { area: 44.08, cdw: [[0.8, 0], [0.88, 0.002], [0.92, 0.006], [0.97, 0.014], [1.03, 0.028], [1.10, 0.036], [1.25, 0.037], [1.5, 0.024], [2.0, 0.015], [2.6, 0.013]] },
+  flaps: 'gear',                                        // flaps follow the gear lever
+  airbrake: true,
+  vTakeoffTrim: 85,                                     // take-off trim speed (m/s, ~165 kt)
+  vSpinMax: 110,
+  groundPitch: 0,
+  steerFade: [15, 45], steerWithRoll: 0.5,
+  airfoils: {
+    // low-aspect-ratio swept delta: shallow lift slope, late soft stall (leading-edge vortex lift)
+    wing: { a: 2.55, a0: -1.6 * D, aStall: 26 * D, aStallNeg: 14 * D, stallWidth: 5 * D, cn90: 1.55, cd0: 0.0085, e: 0.38, ar: 2.56,
+      cm0: -0.012, clCap: 1.5, tauSep: 1.0, tauAtt: 5, cpShift: 0.1, flapStall: 0.15,
+      cnTable: [[0, 0], [10, 0.45], [20, 0.95], [28, 1.25], [36, 1.25], [45, 1.3], [60, 1.4], [75, 1.5], [90, 1.55]] },
+    tail: { a: 2.6, a0: 0, aStall: 22 * D, stallWidth: 4 * D, cn90: 1.5, cd0: 0.008, e: 0.7, ar: 2.2, cm0: 0, clCap: 1.8, tauSep: 0.8, tauAtt: 4, cpShift: 0.1, cnK: 0.3 },
+    fin: { a: 2.2, a0: 0, aStall: 24 * D, stallWidth: 5 * D, cn90: 1.4, cd0: 0.008, e: 0.7, ar: 1.3, cm0: 0, clCap: 1.8, tauSep: 0.8, tauAtt: 4, cpShift: 0.1, cnK: 0.3 },
+  },
+  surfaces: [
+    ...wingStrips({
+      name: 'wing', y: -0.3, x0: 0.0, x1: 5.31, cRoot: 7.25, cTip: 1.0, zLERoot: -2.2, zLETip: 5.0, n: 4,
+      airfoil: 'wing', sweep: 55 * D, dihedral: -2.5 * D, incRoot: 3.0 * D, incTip: 3.0 * D,
+      controls: (i, side) => [
+        ...(i >= 2 ? [{ ctl: 'a', gain: -side * 0.30, drag: 0.02 }] : []),
+        ...(i <= 1 ? [{ ctl: 'flap', gain: 0.12, drag: 0.07, cm: -0.2 }] : []),
+      ],
+    }),
+    ...['R', 'L'].map((s, k) => ({
+      name: `htail${s}`, kind: 'tail', side: k ? -1 : 1, pos: [(k ? -1 : 1) * 1.6, -0.45, 7.25], area: 4.1, chord: 2.0,
+      sweep: 45 * D, dihedral: -10 * D, airfoil: 'tail', downwash: true, eta: 0.95, blank: { a1: 0.5, a2: 0.95, depth: 0.2 },
+      controls: [{ ctl: 'e', gain: -0.38, drag: 0.02 }],
+    })),
+    { name: 'fin', kind: 'fin', side: 1, vertical: true, sweep: 50 * D, pos: [0, 2.45, 6.6], area: 6.5, chord: 2.85, airfoil: 'fin', eta: 0.95,
+      blank: { a1: 0.3, a2: 0.8, depth: 0.45 }, controls: [{ ctl: 'r', gain: -0.16, drag: 0.02 }] },
+  ],
+  body: [
+    { name: 'noseFuselage', pos: [0, 0, -3.8], cda: [8.0, 8.0, 0.30] },
+    { name: 'aftFuselage', pos: [0, 0, 5.2], cda: [8.0, 6.0, 0.15] },
+  ],
+  extraDrag: [
+    { when: 'gear', pos: [0, -1.4, 0.5], cda: 1.7 },
+    { when: 'airbrake', pos: [0, -0.9, 4.0], cda: 1.7 },
+  ],
+  spinModel: { k: 0.2, wEq: 0.22, alpha: [[20, 0], [28, 0.5], [36, 1], [55, 1], [68, 0.3], [80, 0]] },
+  engine: { type: 'jet', thrust: 112800, idle: 0.07, spoolUp: 4.5, spoolDown: 2.2, abFactor: 1.29, lapse: 0.8, ramK: 0.34, pos: [0, -0.1, 8.8], dir: [0, 0, -1] },
+  // internal fuel: ~4,550 kg (the "fifteen minutes of reheat" Lightning), flame-out at zero
+  fuel: { capacity: 4550, start: 3600, idle: 0.35, mil: 2.9, ab: 8.7 },
+  leverRate: 2.0,
+  contacts: [
+    { name: 'nose', type: 'wheel', pos: [0, -2.1, -4.3], k: 260000, c: 22000, travel: 0.32, roll: 0.02, side: 0.7, steer: 0.5, retract: true },
+    { name: 'mainR', type: 'wheel', pos: [1.85, -2.1, 2.5], k: 620000, c: 55000, travel: 0.4, roll: 0.02, side: 0.8, brake: 0.55, retract: true },
+    { name: 'mainL', type: 'wheel', pos: [-1.85, -2.1, 2.5], k: 620000, c: 55000, travel: 0.4, roll: 0.02, side: 0.8, brake: 0.55, retract: true },
+    { name: 'tail', type: 'skid', pos: [0, -1.0, 8.3], k: 220000, c: 30000, travel: 0.3, roll: 0.5, side: 0.5, crashVy: 4.0, crash: 'terrain' },
+    { name: 'tipR', type: 'hard', pos: [5.3, -0.55, 5.4], crash: 'wings-off' },
+    { name: 'tipL', type: 'hard', pos: [-5.3, -0.55, 5.4], crash: 'wings-off' },
+    { name: 'noseCone', type: 'hard', pos: [0, -0.15, -7.5], crash: 'terrain' },
+    { name: 'bellyF', type: 'hard', pos: [0, -1.4, -1.0], crash: 'gear-up' },
+    { name: 'bellyA', type: 'hard', pos: [0, -1.4, 4.6], crash: 'gear-up' },
+  ],
+  control: {
+    rate: 3.0, expoPitch: 0.45, expoRoll: 0.55, expoYaw: 0.6,
+    trimRange: 0.5, trimRate: 0.2,
+    feel: { q0: 9500, push: 0.5 },
+    rollFeel: { q0: 16000 },
+    yawDamper: 0.9, yawDamperMax: 0.15,
+    apRollGain: 2.0, apPitchGain: 0.22, apPitchDamp: 0.45, apTrimRate: 0.5,
+    assistTrimRate: 0.35, assistPitchGain: 0.22, assistPitchDamp: 0.4, assistRollGain: 0.7, assistYawGain: 2.5,
+    autothrottle: false,
+  },
+  limits: { hardLandVy: 3.8, bankCrash: 0.38, gMax: 7.3, gMin: -3, slopeCrash: 0.25, slopeCrashSpeed: 30 },
 };
 
 // =============================================================================================
@@ -297,4 +382,4 @@ export const PPG = {
   limits: { hardLandVy: 3.6, bankCrash: 0.5, gMax: 5, gMin: -1, slopeCrash: 0.5, slopeCrashSpeed: 6, maxTouchdownSpeed: 15 },
 };
 
-export const AIRFRAMES = { jet: ALPHA_JET, ultralight: ULTRALIGHT, ppg: PPG };
+export const AIRFRAMES = { jet: ALPHA_JET, lightning: LIGHTNING, ultralight: ULTRALIGHT, ppg: PPG };

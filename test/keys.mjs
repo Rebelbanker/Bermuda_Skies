@@ -13,6 +13,7 @@ export class KeyPilot {
     this.model = createFlightModel({ groundHeight, airframe: AIRFRAMES[id], waterLevel });
     this.model.reset(init);
     this.s = this.model.state;
+    this.jetLike = AIRFRAMES[id].kind === 'jet';
     this.sticks = makeSticks(AIRFRAMES[id].kind);
     this.held = new Set();
     this.throttle = this.s.throttle;
@@ -31,8 +32,8 @@ export class KeyPilot {
     if (this.s.onGround) this.autopilot = false;
     const apWas = inp.autopilot;
     inp.autopilot = this.autopilot;
-    if (apWas && !this.autopilot && this.id !== 'jet') this.throttle = Math.round(this.s.throttle * 100) / 100;
-    if (!this.autopilot || this.id === 'jet') inp.throttle = this.throttle;
+    if (apWas && !this.autopilot && !this.jetLike) this.throttle = Math.round(this.s.throttle * 100) / 100;
+    if (!this.autopilot || this.jetLike) inp.throttle = this.throttle;
     inp.assist = this.assist;
     this.model.step(dt);
     this.t += dt;

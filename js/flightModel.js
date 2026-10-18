@@ -42,6 +42,18 @@ export const G = 9.81;
 export const RHO = 1.225;               // sea level, ISA (no altitude effects yet)
 export const SPEED_OF_SOUND = 340;      // m/s (no compressibility yet — Mach is display only)
 export const H_STEP = 1 / 400;          // integration sub-step (s)
+
+// International Standard Atmosphere (troposphere + lower stratosphere): density and speed of sound at altitude h (m).
+// Only airframes that ask for it (`atmosphere: true`, the Lightning) use it; the others keep sea-level air, which is
+// all a low-and-slow Bermuda flight needs and what their tuning was done in.
+export function isa(h) {
+  const hh = Math.max(0, h);
+  let T, rho;
+  if (hh < 11000) { T = 288.15 - 0.0065 * hh; rho = RHO * Math.pow(T / 288.15, 4.2559); }
+  else { T = 216.65; rho = 0.36392 * Math.exp(-(hh - 11000) / 6341.6); }
+  return { rho, a: Math.sqrt(1.4 * 287.05 * T), sigma: rho / RHO };
+}
+const ATM0 = { rho: RHO, a: SPEED_OF_SOUND, sigma: 1 };
 const DEG = Math.PI / 180;
 
 // ---------------------------------------------------------------------------------------------
@@ -134,6 +146,7 @@ function prepBody(def, airfoils) {
     extras: (def.extraDrag || []).map((b) => ({ ...b, r: rel(b.pos) })),
     engine: def.engine ? { ...def.engine, r: rel(def.engine.pos), dir: norm(v3(...(def.engine.dir || [0, 0, -1]))) } : null,
     span: def.span || 10, downwash: def.downwash || 0, tailArm, epsLag: null, spinModel: def.spinModel || null,
+    compress: def.compress || null,
     rel,
   };
 }
@@ -182,7 +195,9 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
     gearDown: true, flapExt: 1, brakes: false, airbrake: false,
     onGround: true, landed: false, crashed: false, crashReason: '',
     aoa: 0, sideSlip: 0, stallFactor: 1, stallWarn: 0, spinning: false,
-    speed: 0, mach: 0, gLoad: 1, vsi: 0,
+    speed: 0, mach: 0, eas: 0, rho: RHO, gLoad: 1, vsi: 0,
+    fuel: AF.fuel ? (AF.fuel.start ?? AF.fuel.capacity) : undefined,      // kg (airframes with a `fuel` block only)
+    fuelFrac: 1,
     bank: 0, pitch: 0, heading: 0, gamma: 0,
     autopilot: false, assist: false, overG: false,
     // paraglider
@@ -220,13 +235,20 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
     const addF = (f, r) => { F = add(F, f); M = add(M, cross(r, f)); };
     const steady = !!opts.steady;
     const h = opts.h || 0;
+    const atm = AF.atmosphere ? isa(st.pos.y) : ATM0;
+    const rho = atm.rho;
 
     // ---- engine ----
     let thrust = 0, slipQ = 0;
     const E = body.engine;
     if (E) {
       const V = len(vb), eng = opts.engine ?? S.engine, ab = opts.ab ?? S.ab;
-      if (E.type === 'jet') thrust = E.thrust * (E.idle + (1 - E.idle) * eng) * (1 + (E.abFactor - 1) * ab);
+      if (E.type === 'jet') {
+        thrust = E.thrust * (E.idle + (1 - E.idle) * eng) * (1 + (E.abFactor - 1) * ab);
+        // thinner air, less thrust; ram pressure at speed gives some of it back (altitude airframes only)
+        if (AF.atmosphere) thrust *= Math.pow(atm.sigma, E.lapse ?? 0.8) * (1 + (E.ramK ?? 0.3) * Math.min(3, V / atm.a));
+        if (S.fuel !== undefined && S.fuel <= 0) thrust = 0;                       // flame-out
+      }
       else thrust = eng * E.power / Math.sqrt(V * V + (E.power / E.staticThrust) ** 2);   // static thrust .. power / V
       addF(scale(E.dir, thrust), E.r);
       if (E.diskArea) slipQ = Math.max(0, thrust) / E.diskArea;                            // propeller slipstream
@@ -311,7 +333,7 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
         minInfl = Math.min(minInfl, p.infl);
       }
       // ---- dynamic pressure: local airspeed, tail efficiency, slipstream, wake blanking ----
-      let qd = 0.5 * RHO * Vp2 * p.eta;
+      let qd = 0.5 * rho * Vp2 * p.eta;
       if (p.slip) qd += p.slip * slipQ;
       if (p.blank) qd *= 1 - p.blank.depth * sstep(p.blank.a1, p.blank.a2, Math.abs(aoaBody));
       // ---- forces along the lift / drag directions in the panel plane ----
@@ -347,13 +369,13 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
         const aD = Math.abs(aoaBody) * RAD2DEG;
         const kA = SM.k * interpTable(SM.alpha, aD > 90 ? 180 - aD : aD) * sepMean;
         const C = kA * wbar * (1 - Math.abs(wbar) / SM.wEq);
-        M = add(M, scale(vh, C * 0.5 * RHO * V * V * areaSum * body.span));
+        M = add(M, scale(vh, C * 0.5 * rho * V * V * areaSum * body.span));
       }
     }
     // ---- fuselage / pilot / lines: cross-flow drag at a few nodes (also damps rotation) ----
     for (const b of body.bodyNodes) {
       const vl = add(vb, cross(st.omega, b.r));
-      const k = 0.5 * RHO;
+      const k = 0.5 * rho;
       addF(v3(-k * b.cda[0] * Math.abs(vl.x) * vl.x, -k * b.cda[1] * Math.abs(vl.y) * vl.y, -k * b.cda[2] * Math.abs(vl.z) * vl.z), b.r);
     }
     // ---- gear / airbrake / struts ----
@@ -361,7 +383,18 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
       const amt = x.when === 'gear' ? (ctl.gearDown ? 1 : 0) : x.when === 'airbrake' ? (ctl.airbrake ? 1 : 0) : 1;
       if (!amt) continue;
       const vl = add(vb, cross(st.omega, x.r));
-      addF(scale(vl, -0.5 * RHO * x.cda * amt * len(vl)), x.r);
+      addF(scale(vl, -0.5 * rho * x.cda * amt * len(vl)), x.r);
+    }
+    // ---- compressibility: the transonic drag rise (airframes with a `compress` table) ----
+    // cdw is the extra zero-lift drag coefficient (on `area`) as a function of Mach; it acts along the airflow
+    // through the CG. Together with the thinner air and the engine's thrust lapse this is what sets the speed
+    // the Lightning really reaches: about Mach 1.1 low down, and nearly Mach 2 up at 36,000 ft.
+    if (body.compress) {
+      const V = len(vb);
+      if (V > 1) {
+        const cdw = interpTable(body.compress.cdw, V / atm.a);
+        if (cdw > 0) F = add(F, scale(vb, -0.5 * rho * V * cdw * body.compress.area));
+      }
     }
     const aeroF = F;                                            // aero + thrust: what the g-meter feels
     // ---- gravity (at the CG; the paraglider pilot's weight shift moves it sideways) ----
@@ -501,13 +534,16 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
     // far beyond it (below it full stick still stalls the wing). Keyboard players need this most.
     let eStick = expo(s.stickP, CS.expoPitch);
     if (CS.feel) {
-      const qd = 0.5 * RHO * s.speed * s.speed;
+      const qd = 0.5 * (AF.atmosphere ? isa(s.pos.y).rho : RHO) * s.speed * s.speed;
       eStick *= Math.min(1, (eStick >= 0 ? CS.feel.q0 : CS.feel.q0 * CS.feel.push) / Math.max(qd, 1));
     }
-    s.feel = CS.feel ? Math.min(1, CS.feel.q0 / Math.max(0.5 * RHO * s.speed * s.speed, 1)) : 1;
+    s.feel = CS.feel ? Math.min(1, CS.feel.q0 / Math.max(0.5 * (AF.atmosphere ? isa(s.pos.y).rho : RHO) * s.speed * s.speed, 1)) : 1;
     const eCmd = clamp(eStick + s.trim * CS.trimRange, -1, 1);
     s.surf.e = towards(s.surf.e, eCmd, CS.rate, h);
-    s.surf.a = towards(s.surf.a, expo(s.stickR, CS.expoRoll), CS.rate, h);
+    // (a roll-control gearing too: at high dynamic pressure the ailerons are geared down so the roll rate stays flyable)
+    let aFeel = 1;
+    if (CS.rollFeel) aFeel = Math.min(1, CS.rollFeel.q0 / Math.max(0.5 * (AF.atmosphere ? isa(s.pos.y).rho : RHO) * s.speed * s.speed, 1));
+    s.surf.a = towards(s.surf.a, expo(s.stickR, CS.expoRoll) * aFeel, CS.rate, h);
     s.surf.r = towards(s.surf.r, expo(s.rudder, CS.expoYaw), CS.rate, h);
     s.surf.flap = s.flapExt;
     // ---------------- throttle / autothrottle ----------------
@@ -598,6 +634,12 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
     } else {
       s.engine = towards(s.engine, s.throttle, 1 / (E.spool || 0.3), h);
       s.ab = 0;
+    }
+    if (AF.fuel && s.fuel > 0) {
+      // kg/s: idle .. military power, plus the reheat's extra (thin air burns less, as it makes less thrust)
+      const f = AF.fuel, k = AF.atmosphere ? Math.pow(isa(s.pos.y).sigma, 0.7) : 1;
+      s.fuel = Math.max(0, s.fuel - (f.idle + (f.mil - f.idle) * s.engine + f.ab * s.ab) * k * h);
+      if (s.fuel <= 0) { s.events.push({ type: 'flameout' }); }
     }
     s.flapExt = AF.flaps === 'gear' ? towards(s.flapExt, s.gearDown ? 1 : 0, 0.4, h) : 0;
     s.brakes = !!input.brakes && s.onGround;
@@ -754,7 +796,11 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
     const vb = qRotateInv(s.q, s.vel);
     const V = len(s.vel);
     s.speed = V;
-    s.mach = V / SPEED_OF_SOUND;
+    const atm = AF.atmosphere ? isa(s.pos.y) : ATM0;
+    s.mach = V / atm.a;
+    s.eas = V * Math.sqrt(atm.sigma);               // equivalent airspeed: what the airspeed indicator shows (= V at sea level)
+    s.rho = atm.rho;
+    if (AF.fuel) s.fuelFrac = s.fuel / AF.fuel.capacity;
     s.vsi = s.vel.y;
     s.aoa = Math.atan2(-vb.y, -vb.z);
     s.sideSlip = V > 1 ? Math.asin(clamp(vb.x / V, -1, 1)) : 0;
@@ -816,7 +862,7 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
       return clamp(Tn * Math.sqrt(Vs * Vs + (E.power / E.staticThrust) ** 2) / E.power, 0, 1);
     };
     const resid = (th, el) => {
-      const st = { q: qFromEulerYXZ(0, th, 0), vel: v3(0, V * Math.sin(gamma), -V * Math.cos(gamma)), omega: V0(), pos: v3(0, 5000, 0) };
+      const st = { q: qFromEulerYXZ(0, th, 0), vel: v3(0, V * Math.sin(gamma), -V * Math.cos(gamma)), omega: V0(), pos: v3(0, AF.atmosphere ? Math.max(S.pos.y, 1) : 5000, 0) };
       const fm = bodyForces(B, st, { e: el, a: 0, r: 0, flap: flapExt, gearDown, airbrake: false }, { steady: true, engine: eng, ab: 0 });
       const tB = scale(E.dir, fm.thrust);
       const Fa = sub(fm.F, tB), Ma = sub(fm.M, cross(E.r, tB));
@@ -918,6 +964,8 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
     touchdownArmed = !onGround; maxSinkContact = 0;
     S.trim = 0;
     let theta = init.pitch ?? 0, throttle = init.throttle ?? 0;
+    S.pos = v3(init.x, init.y, init.z);                   // (altitude-dependent trim needs the start height)
+    if (AF.fuel) S.fuel = init.fuel ?? AF.fuel.start ?? AF.fuel.capacity;
     const inSave = { ...input };
     Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: 0, assist: false, autopilot: false, brakes: false, afterburner: false });
 

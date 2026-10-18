@@ -1,17 +1,23 @@
-// Scenery for the real-map Bermuda: sky, ocean (shaded from real bathymetry + coastline),
+// Scenery for the real-map Bermuda: sky, ocean (js/water.js: reef-platform seabed, rough south / calm north),
 // clouds, the actual TXKF airfield layout, ~21k real building footprints (pastel walls, white
 // roofs), woodland/garden trees, palms and landmarks. Everything is procedural from the baked
 // world (js/world.js); no place names anywhere.
 
+import { buildSeamarks } from './seamarks.js';
 import * as THREE from 'three';
 import { RUNWAY, height, getWorld } from './terrain.js';
 import { buildRoads } from './roads.js';
+import { buildOcean } from './water.js';
 import { CLS } from './world.js';
-import { edt } from '../tools/bake-lib.mjs';
+import { buildCloudField } from './clouds.js';
+import { DISPLAY_A } from './post.js';
 
 export const FOG_COLOR = 0xc2d8e6;
 export const FOG_DENSITY = 0.00008;
-const SUN_DIR = new THREE.Vector3(0.55, 0.62, 0.45).normalize();
+// 12 noon over Bermuda (32.3 N) in mid-October: the sun is due south and about 48 degrees up
+// (90 - latitude 32.3 + solar declination -9.5). World axes: x east, y up, z south.
+const NOON_ELEVATION = 48 * Math.PI / 180;
+export const SUN_DIR = new THREE.Vector3(0, Math.sin(NOON_ELEVATION), Math.cos(NOON_ELEVATION));
 
 // Add ?lowq to the URL (http://localhost:8123/?lowq) for a light mode: far fewer trees/palms.
 // Handy on slow GPUs and for software-rendered test runs.
@@ -56,7 +62,7 @@ export function buildSky(scene) {
         if (d.y < 0.0) col = mix(fogColor, vec3(0.55, 0.72, 0.8), clamp(-d.y * 3.0, 0.0, 1.0));
         float s = max(dot(d, sunDir), 0.0);
         col += vec3(1.0, 0.93, 0.78) * (smoothstep(0.9994, 0.99985, s) * 1.6 + pow(s, 350.0) * 0.55 + pow(s, 12.0) * 0.14);
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(col, ${DISPLAY_A});   // alpha 0 = display-referred (post.js composite passes it through)
       }`,
   });
   const sky = new THREE.Mesh(geo, mat);
@@ -64,125 +70,6 @@ export function buildSky(scene) {
   sky.renderOrder = -2;          // sky first, then the sea, then everything else on top
   scene.add(sky);
   return sky;
-}
-
-// ---------------------------------------------------------------- water textures
-const DEPTH_RAMP = [
-  [0, 0.56, 0.82, 0.74], [1.5, 0.38, 0.80, 0.74], [5, 0.12, 0.70, 0.74], [10, 0.06, 0.58, 0.72],
-  [20, 0.04, 0.45, 0.66], [40, 0.03, 0.32, 0.55], [80, 0.02, 0.22, 0.42], [200, 0.012, 0.15, 0.30],
-];
-function rampColor(d, out) {
-  let i = 0;
-  while (i < DEPTH_RAMP.length - 2 && d > DEPTH_RAMP[i + 1][0]) i++;
-  const a = DEPTH_RAMP[i], b = DEPTH_RAMP[i + 1];
-  const t = Math.min(1, Math.max(0, (d - a[0]) / (b[0] - a[0])));
-  out[0] = a[1] + (b[1] - a[1]) * t; out[1] = a[2] + (b[2] - a[2]) * t; out[2] = a[3] + (b[3] - a[3]) * t;
-}
-
-function makeWaterTextures(w) {
-  // colour map over the whole bathymetry box (50 m texels): real depth, but never deeper than
-  // a coastal-shelf ramp near shore so every beach gets a turquoise rim.
-  const B = w.B, res = 50;
-  const W = Math.round(B.w * B.res / res), H = Math.round(B.h * B.res / res);
-  const mask = new Uint8Array(W * H);
-  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-    if (w.classAt(B.xmin + (i + 0.5) * res, B.zmin + (j + 0.5) * res) !== CLS.SEA) mask[j * W + i] = 1;
-  }
-  const dist = edt(mask, W, H);
-  const data = new Uint8Array(W * H * 4), c = [0, 0, 0];
-  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-    const k = j * W + i;
-    const x = B.xmin + (i + 0.5) * res, z = B.zmin + (j + 0.5) * res;
-    let d = w.depthAt(x, z);
-    d = Math.min(d, 1.2 + dist[k] * res * 0.075);
-    rampColor(d, c);
-    data[k * 4] = c[0] * 255; data[k * 4 + 1] = c[1] * 255; data[k * 4 + 2] = c[2] * 255; data[k * 4 + 3] = 255;
-  }
-  const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.UnsignedByteType);
-  tex.magFilter = tex.minFilter = THREE.LinearFilter;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-
-  // shore-foam map over the land box (12 m texels)
-  const L = w.L, fres = 12;
-  const FW = Math.round(L.w * L.res / fres), FH = Math.round(L.h * L.res / fres);
-  const fm = new Uint8Array(FW * FH);
-  for (let j = 0; j < FH; j++) for (let i = 0; i < FW; i++) {
-    if (w.cls[Math.floor(j * fres / L.res) * L.w + Math.floor(i * fres / L.res)] !== CLS.SEA) fm[j * FW + i] = 1;
-  }
-  const fd = edt(fm, FW, FH);
-  const foam = new Uint8Array(FW * FH);
-  for (let k = 0; k < foam.length; k++) {
-    const v = fm[k] ? 0 : Math.max(0, 1 - (fd[k] * fres) / 60);
-    foam[k] = v * 255;
-  }
-  const ftex = new THREE.DataTexture(foam, FW, FH, THREE.RedFormat, THREE.UnsignedByteType);
-  ftex.magFilter = ftex.minFilter = THREE.LinearFilter;
-  ftex.generateMipmaps = false;
-  ftex.needsUpdate = true;
-  return {
-    tex, ftex,
-    wbox: new THREE.Vector4(B.xmin, B.zmin, 1 / (B.w * B.res), 1 / (B.h * B.res)),
-    fbox: new THREE.Vector4(L.xmin, L.zmin, 1 / (L.w * L.res), 1 / (L.h * L.res)),
-  };
-}
-
-// ---------------------------------------------------------------- ocean
-export function buildOcean(scene, w) {
-  const wt = makeWaterTextures(w);
-  const geo = new THREE.PlaneGeometry(140000, 140000, 1, 1);
-  geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.ShaderMaterial({
-    fog: false,
-    // The sea is drawn right after the sky and never writes depth, so land (only 0.6 m above
-    // it) always draws over it — depth-buffer precision at range can no longer let water flicker through.
-    depthWrite: false,
-    uniforms: {
-      time: { value: 0 }, sunDir: { value: SUN_DIR }, fogColor: { value: new THREE.Color(FOG_COLOR) },
-      fogDensity: { value: FOG_DENSITY },
-      waterTex: { value: wt.tex }, foamTex: { value: wt.ftex }, wbox: { value: wt.wbox }, fbox: { value: wt.fbox },
-    },
-    vertexShader: /* glsl */`
-      varying vec3 vPos;
-      void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }`,
-    fragmentShader: /* glsl */`
-      uniform float time; uniform vec3 sunDir; uniform vec3 fogColor; uniform float fogDensity;
-      uniform sampler2D waterTex; uniform sampler2D foamTex; uniform vec4 wbox; uniform vec4 fbox;
-      varying vec3 vPos;
-      vec2 wv(vec2 p, vec2 k, float a, float s) { return a * k * cos(dot(p, k) + time * s); }
-      void main() {
-        vec3 toCam = cameraPosition - vPos;
-        float dist = length(toCam);
-        vec3 V = toCam / dist;
-        vec2 p = vPos.xz;
-        vec2 g = wv(p, vec2(0.013, 0.004), 0.55, 0.9) + wv(p, vec2(-0.006, 0.017), 0.45, -0.7) + wv(p, vec2(0.021, 0.021), 0.28, 1.25);
-        float hf = 1.0 / (1.0 + dist * 0.00045);
-        g += hf * (wv(p, vec2(0.05, -0.03), 0.12, 1.9) + wv(p, vec2(-0.09, 0.07), 0.06, 2.6));
-        vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
-        vec3 base = texture2D(waterTex, (p - wbox.xy) * wbox.zw).rgb;
-        base += vec3(0.02, 0.07, 0.09) * clamp((N.y - 0.985) * 20.0, 0.0, 1.0);
-        vec3 R = reflect(-V, N);
-        float spec = pow(max(dot(R, sunDir), 0.0), 260.0) * 1.6;
-        float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-        vec3 col = base + vec3(1.0, 0.95, 0.8) * spec + fres * vec3(0.35, 0.5, 0.6) * 0.5;
-        vec2 fuv = (p - fbox.xy) * fbox.zw;
-        float inside = step(0.0, fuv.x) * step(fuv.x, 1.0) * step(0.0, fuv.y) * step(fuv.y, 1.0);
-        float f = texture2D(foamTex, fuv).r * inside;
-        float foam = smoothstep(0.62, 1.0, f) + 0.55 * smoothstep(0.15, 0.7, f) * (0.5 + 0.5 * sin(f * 34.0 - time * 1.5 + p.x * 0.03));
-        col = mix(col, vec3(0.96, 0.98, 0.98), clamp(foam * 0.75, 0.0, 1.0));
-        float fogF = 1.0 - exp(-(fogDensity * dist) * (fogDensity * dist));
-        gl_FragColor = vec4(mix(col, fogColor, fogF), 1.0);
-      }`,
-  });
-  const ocean = new THREE.Mesh(geo, mat);
-  ocean.frustumCulled = false;
-  ocean.renderOrder = -1;
-  scene.add(ocean);
-  return { mesh: ocean, set time(t) { mat.uniforms.time.value = t; } };
 }
 
 // ---------------------------------------------------------------- clouds
@@ -742,10 +629,12 @@ export function buildLandmarks(scene, w) {
 
 // ---------------------------------------------------------------- lights
 export function buildLights(scene) {
-  scene.add(new THREE.HemisphereLight(0xbfd9f0, 0x8b7d5f, 0.95));
+  const hemi = new THREE.HemisphereLight(0xbfd9f0, 0x8b7d5f, 0.95);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff1d6, 1.9);
   sun.position.copy(SUN_DIR).multiplyScalar(3000);
   scene.add(sun);
+  return { hemi, sun };
 }
 
 export function buildScenery(scene) {
@@ -753,23 +642,26 @@ export function buildScenery(scene) {
   scene.fog = new THREE.FogExp2(FOG_COLOR, FOG_DENSITY);
   scene.background = new THREE.Color(FOG_COLOR);
   const sky = buildSky(scene);
-  const ocean = buildOcean(scene, w);
-  const clouds = buildClouds(scene);
+  const ocean = buildOcean(scene, w, { sunDir: SUN_DIR, fogColor: FOG_COLOR, fogDensity: FOG_DENSITY, lowq: LOWQ });
+  const clouds = buildCloudField(scene, { sunDir: SUN_DIR, fogColor: FOG_COLOR, fogDensity: FOG_DENSITY });
   buildAirport(scene, w);
   const roads = buildRoads(scene, w);
   const bstats = buildBuildings(scene, w);
   const trees = buildTrees(scene, w);
   buildLandmarks(scene, w);
-  buildLights(scene);
+  const marks = buildSeamarks(scene, w);
+  const lights = buildLights(scene);
   return {
-    ocean, clouds, trees, roads, stats: { buildings: bstats, trees: trees.total, palms: trees.palms, roads: roads.stats },
-    update(t, dt, camPos) {
+    sun: lights.sun, hemi: lights.hemi, ocean, clouds, trees, roads, marks, stats: { buildings: bstats, trees: trees.total, palms: trees.palms, roads: roads.stats, sea: ocean.stats },
+    setQuality(Q, msaa) { clouds.setQuality(Q.clouds, msaa); },
+    update(t, dt, camPos, camera) {
       ocean.time = t;
       ocean.mesh.position.set(camPos.x, 0, camPos.z);
       sky.position.copy(camPos);
-      clouds.update(dt, camPos);
+      clouds.update(dt, camPos, camera);
       trees.update(camPos);
       roads.update(camPos);
+      marks.update(t, camPos);
     },
   };
 }

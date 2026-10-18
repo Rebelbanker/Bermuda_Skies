@@ -3,12 +3,14 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Bermuda Skies — Flight Sim</title>
+<link rel="icon" href="data:,">
+  <title>Bermuda Skies — Flight Sim</title>
 <link rel="stylesheet" href="./styles.css" />
 <script type="importmap">
 {
   "imports": {
-    "three": "./node_modules/three/build/three.module.js"
+    "three": "./node_modules/three/build/three.module.js",
+    "three/addons/": "./node_modules/three/examples/jsm/"
   }
 }
 </script>
@@ -32,6 +34,10 @@
       <button class="ac-card" data-aircraft="jet" role="radio">
         <svg viewBox="0 0 48 30" aria-hidden="true"><path d="M24 1.5 L26.6 11 L45 17.5 L45 20.5 L26.6 18.6 L25.8 24.6 L31 27 L31 28.5 L17 28.5 L17 27 L22.2 24.6 L21.4 18.6 L3 20.5 L3 17.5 L21.4 11 Z" fill="currentColor"/></svg>
         <span class="ac-name">Alpha Jet</span><span class="ac-sub">jet trainer</span>
+      </button>
+      <button class="ac-card" data-aircraft="lightning" role="radio">
+        <svg viewBox="0 0 48 30" aria-hidden="true"><path d="M24 0.8 L25.3 8 L27 17 L44 24.2 L44 26 L27.6 25 L27 27.4 L33 28.8 L33 29.6 L15 29.6 L15 28.8 L21 27.4 L20.4 25 L4 26 L4 24.2 L21 17 L22.7 8 Z" fill="currentColor"/></svg>
+        <span class="ac-name">Lightning</span><span class="ac-sub">Mach 2 · hard mode</span>
       </button>
       <button class="ac-card" data-aircraft="ultralight" role="radio">
         <svg viewBox="0 0 48 30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 8 H43"/><path d="M14 9 L19 19 M33 9 L22 19"/><ellipse cx="17" cy="19" rx="6" ry="4" fill="currentColor" stroke="none"/><path d="M22 18 L41 15 M41 15 L42 9"/><path d="M10 19 V22 M15 23 V26 M21 23 V26"/><circle cx="15" cy="26.5" r="1.6" fill="currentColor"/><circle cx="21" cy="26.5" r="1.6" fill="currentColor"/><path d="M9.5 15 V23"/></svg>
@@ -64,6 +70,7 @@
         <span><b>F1 F2 F3 F5 F6</b> · <b>V</b></span><span>Cockpit · HUD · Rear · Chase · Side · toggle</span>
         <span><b>Z / X</b></span><span>Zoom in / out</span>
         <span><b>H</b> / <b>SHIFT H</b> · <b>D</b></span><span>HUD brighter / dimmer · Declutter</span>
+        <span><b>K</b></span><span>Graphics quality: high / medium / low</span>
         <span><b>SHIFT T</b> / <b>T</b></span><span>Accelerated time (2–8x) / normal</span>
         <span><b>ESC</b> / <b>ALT P</b> · <b>ALT Q</b></span><span>Pause · Quit to menu</span>
         <span><b>R</b> · <b>M</b> · <b>?</b></span><span>Restart · Mute · Help</span>
@@ -112,6 +119,7 @@
       <span><b>G</b> · <b>B</b> · <b>Q / E</b></span><span>Gear · Brakes · Rudder / weight shift</span>
       <span><b>F1 F2 F3 F5 F6 / V</b></span><span>Views</span>
       <span><b>Z / X</b> · <b>H</b> · <b>D</b></span><span>Zoom · HUD bright · Declutter</span>
+      <span><b>K</b></span><span>Graphics quality high / medium / low</span>
       <span><b>SHIFT T / T</b> · <b>I</b></span><span>Time 2–8x / 1x · Invert pitch</span>
       <span><b>R</b> · <b>M</b> · <b>ESC</b> · <b>?</b></span><span>Restart · Mute · Pause · Help</span>
     </div>

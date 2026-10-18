@@ -1,7 +1,7 @@
 # Bermuda Skies ✈
 
 A playable 3D flight simulator that runs locally in your browser.
-You fly a pocket **Dornier Alpha Jet**, an **ultralight** or a **powered
+You fly a pocket **Dornier Alpha Jet**, a **BAC Lightning** (Mach 2, hard mode), an **ultralight** or a **powered
 paraglider** over a **real, true-to-scale map of Bermuda** (OpenStreetMap + elevation data, drawn in a cartoon style) — the
 real coastline and reefs, pastel houses with **white roofs** where the real
 buildings stand, woodland and gardens at their real density, and **TXKF**
@@ -33,24 +33,25 @@ Then open **http://localhost:8123** in a desktop browser
 
 ## Aircraft
 
-Pick one on the menu (the choice is remembered; `?aircraft=ultralight` or
-`?aircraft=ppg` in the URL also selects one). All three fly on **one realistic
+Pick one on the menu (the choice is remembered; `?aircraft=lightning`,
+`?aircraft=ultralight` or `?aircraft=ppg` in the URL also selects one). All four fly on **one realistic
 6-DoF flight model** with real stick and rudder — they stall, spin and do
 aerobatics (see *Flight model* below).
 
-| | Alpha Jet | Ultralight | Powered paraglider |
-|---|---|---|---|
-| What | Dornier Alpha Jet trainer (5.2 t) | open-air high-wing, 250 kg, 50 hp tractor | ram-air wing + pilot with a 25 hp pusher, 130 kg |
-| Start | TXKF runway 12 · 2,000 ft | TXKF runway 12 · 1,200 ft | south-shore beach (foot launch) · 800 ft |
-| Lift-off | ~125–135 kt after ~600 m | ~35 kt after < 150 m | ~21 kt after ~25 m of running |
-| Cruise / top | ~300 kt / ~535 kt level (AB for more) | ~44 kt / ~58 kt | 24 kt trim, 34 kt on the speed bar |
-| Stall | ~110 kt clean | ~27 kt | full brakes: parachutal, ~1,700 fpm |
-| Glide (idle) | — | ~6 : 1 | ~7.5 : 1 |
-| ← / → | ailerons | ailerons | **brake toggles** (turn; release and it levels itself) |
-| ↑ / ↓ | elevator | elevator | ↓ **both brakes**, ↑ **speed bar** |
-| Q / E | rudder | rudder | **weight shift** |
-| [ / ] | pitch trim | pitch trim | trimmers (fast / slow) |
-| Aerobatics | loops, Immelmann, rolls, split-S, spins | loops (dive to ~70 kt), Immelmann, slow rolls, hammerhead, spins | wingovers, spiral dives, stalls, spins — no loops (the lines go slack) |
+| | Alpha Jet | Lightning F6 | Ultralight | Powered paraglider |
+|---|---|---|---|---|
+| What | Dornier Alpha Jet trainer (5.2 t) | English Electric / BAC Lightning F.6 interceptor (16.5 t, two Avons with reheat) | open-air high-wing, 250 kg, 50 hp tractor | ram-air wing + pilot with a 25 hp pusher, 130 kg |
+| Start | TXKF runway 12 · 2,000 ft | TXKF runway 12 (reheat) · 2,000 ft · 370 kt | TXKF runway 12 · 1,200 ft | south-shore beach (foot launch) · 800 ft |
+| Lift-off | ~125–135 kt after ~600 m | rotate ~150 kt, flies at ~183 kt after ~550 m | ~35 kt after < 150 m | ~21 kt after ~25 m of running |
+| Cruise / top | ~300 kt / ~535 kt level (AB for more) | ~450 kt / Mach 1.1 at sea level, ~Mach 1.9 at 36,000 ft (reheat) | ~44 kt / ~58 kt | 24 kt trim, 34 kt on the speed bar |
+| Stall | ~110 kt clean | ~135 kt clean | ~27 kt | full brakes: parachutal, ~1,700 fpm |
+| Fuel | unlimited | ~4.5 t internal (3.6 t at the start); reheat burns 8.7 kg/s; flame-out at zero | unlimited | unlimited |
+| Glide (idle) | — | — | ~6 : 1 | ~7.5 : 1 |
+| ← / → | ailerons | ailerons | ailerons | **brake toggles** (turn; release and it levels itself) |
+| ↑ / ↓ | elevator | elevator | elevator | ↓ **both brakes**, ↑ **speed bar** |
+| Q / E | rudder | rudder | rudder | **weight shift** |
+| [ / ] | pitch trim | pitch trim | pitch trim | trimmers (fast / slow) |
+| Aerobatics | loops, Immelmann, rolls, split-S, spins | loops from 550+ kt (heavy: it runs out of speed over the top), Immelmann, rolls, slow wide spins | loops (dive to ~70 kt), Immelmann, slow rolls, hammerhead, spins | wingovers, spiral dives, stalls, spins — no loops (the lines go slack) |
 
 ### First flight — Alpha Jet (runway start)
 1. Menu → **✈ Take off from TXKF · runway 12**.
@@ -70,6 +71,28 @@ aerobatics (see *Flight model* below).
    rudder) and a dab of **↑**, then pull out of the dive.
 6. Land on **12/30** at 140–160 KTS, gear down (**G**), trim nose-up (**]**)
    as you slow, flare a little, **B** to brake.
+
+### First flight — Lightning (runway start; hard mode)
+1. Pick **Lightning** → **✈ Take off from TXKF · runway 12 · reheat**.
+2. **SHIFT + =** for full power, then **A** for **reheat**. At **~150 KTS** hold **↓**
+   for about half a second and let go: she rotates and lifts off at ~180 KTS.
+   Keep the nose around 8–10° (the stick is sensitive; short taps of **↓ / ↑**).
+3. **G** gear up once you are climbing, then let her accelerate. Reheat burns
+   ~8.7 kg/s: watch the **FUEL** tag in the top bar. Past ~**Mach 1.1** at sea
+   level the drag wall holds you back; climb to ~36,000 ft for Mach 1.9. The
+   airspeed indicator shows *equivalent* airspeed, so it reads far less than
+   the true speed up high; the HUD shows Mach.
+4. Turns: bank with **← / →** and pull with **↓**. Above ~350 kt full back stick
+   is ~7 g; below ~250 kt she stalls out of a hard turn long before that.
+   Loops need 550+ KTS and a firm pull; the 4 g pull that works in the Alpha Jet
+   runs out of speed over the top.
+5. **Low fuel / flame-out:** at zero fuel the engines quit and she glides like a
+   brick. Return to TXKF with power back and no reheat.
+6. Landing: join the approach at **~170 KTS**, gear down (**G**), **nose well up
+   (~7–10°) and 15–25 % power**: do not chop the throttle. Round out at ~15 m with
+   small stick movements, cut the power as the wheels arrive, then **hold the
+   nose up** with ↓ until the speed bleeds below ~110 KTS. Letting go at 150 KTS
+   slams the nose wheel down (a hard landing). **B** to brake.
 
 ### First flight — ultralight
 1. Pick **Ultralight** → **✈ Take off from TXKF · runway 12**.
@@ -147,7 +170,7 @@ with the brakes and a collapsed side folds under.
 
 ## Flight model (`js/flightModel.js` + `js/airframes.js`)
 
-One 6-DoF rigid-body engine flies all three aircraft; each aircraft is an
+One 6-DoF rigid-body engine flies all four aircraft; each aircraft is an
 **airframe description** (mass, inertia, wing / tail / fin strips, controls,
 engine, wheels or feet) in `js/airframes.js`, written in the 3D model's own
 coordinates so surfaces and wheels line up with what you see.
@@ -189,9 +212,13 @@ coordinates so surfaces and wheels line up with what you see.
   terrain and the sea. Wheels and feet stand on the rendered ground
   (`meshHeight`). The paraglider's launch site is found on the baked map: the
   longest flat run of beach with the sea alongside (`World.computeBeachStart`).
-- **Not modelled yet:** compressibility (transonic drag rise, Mach tuck) and
-  air density / thrust changes with altitude — everything flies at sea-level
-  density. Planned for later.
+- **Atmosphere, compressibility and fuel (Lightning only):** optional airframe
+  features. `atmosphere` gives ISA density and speed of sound (thrust lapses with
+  altitude, the ASI shows equivalent airspeed), `compress` a transonic wave-drag
+  table (Mach 1.1 at sea level, ~Mach 1.9 at 36,000 ft in reheat), `fuel` real
+  burn rates and a flame-out at zero, and `control.rollFeel` aileron gearing at
+  high dynamic pressure. The other three aircraft fly in sea-level air.
+- **Not modelled yet:** Mach tuck, fuel weight (the mass stays constant as fuel burns), wind.
 
 ## The map
 
@@ -215,6 +242,35 @@ Roads on TXKF's own pavement are skipped (the airport draws its own). 3D roads a
 camera; the ground texture keeps a faint worn-ground hint of each road beyond that. If `data/roads.bin.gz` is missing
 (older data folder) the game falls back to the old painted roads — run `npm run bake` to get the vector layer.
 
+## The water
+
+The sea is a see-through, depth-aware cartoon ocean (`js/water.js`) over a seabed built from the real Bermuda
+platform (`js/seabed.js`):
+
+- **Real (surveyed):** the coastline; seabed depth interpolated from the Government's 5 m depth contours
+  (`data/sbDepth.bin.gz`); the rim-reef, terrace, boiler-reef and lagoon patch-reef zones and the 1997 seagrass beds
+  (`data/sbBenthic.bin.gz`); and the water colour itself, a calibrated Sentinel-2 satellite map at 25 m
+  (`data/wcolor.bin.gz`), so the lagoon, reef bands, shoals, sounds and harbours are the colours they really are from above.
+  The pipeline that makes these is in `tools/real/` (see its README for sources and licences).
+- **Navigation:** `data/navaids.json` holds 241 real marks (cans, cones, pillar and cardinal buoys, channel stakes, beacons,
+  towers) with their colours, topmarks and light characteristics (`js/seamarks.js` blinks each lamp on its real pattern),
+  38 surveyed wrecks (dark hull shadows on the bottom), about 6,000 moorings, and the ferry routes that four ferries run
+  (`js/life.js`).
+- **Generated:** the sea state (swell shadowing, wind chop, surf) and the fine bed texture. If the real layers are missing
+  (older `data/` folder) the sim falls back to the earlier rule-based reefs and colours. Drop a full survey layer into
+  `world.seabed` and it replaces everything.
+- **Rough south, calm north:** Atlantic swell comes from the SSE, hits the south shore and the western rim, and is
+  blocked by the island and the reef flats — so the south shore gets rolling swell, whitecaps, surf lines and boiling
+  reef heads while the north lagoon and Great Sound stay glassy turquoise with the bottom showing through. Wind chop
+  from the south-west is damped by shelter.
+- **Look:** Beer-Lambert absorption (red dies first), turquoise to cobalt by depth, seven soft "toon" depth bands,
+  caustics on sunlit shallows, fresnel sky reflection and sun glints, foam that follows the sea state. The waves are
+  real geometry (three swell trains) but their slope is exaggerated for readability — they are visual only; flight
+  and landing physics still treat the sea as flat at sea level.
+
+`?lowq` uses a lighter mesh and a shorter seabed march. Everything runs in the shader, so the sea costs fill-rate,
+not CPU.
+
 Map origin is the middle of the runway. Trees are scattered from land-cover
 class (dense on wooded land, light garden planting among houses) and thin out
 beyond ~4 km. The default data is already in `data/`, so `npm start` just works.
@@ -237,7 +293,7 @@ Map data © OpenStreetMap contributors (ODbL) — see `data/ATTRIBUTION.txt`.
 ## Tests
 
 ```bash
-npm test                 # 142 headless tests (below)
+npm test                 # 208 headless tests (below)
 npm start &              # then, in another terminal:
 node test/smoke.mjs      # browser flight test via Playwright (needs: npx playwright install chromium)
 SHOTS=/tmp/bermuda-shots node test/smoke.mjs   # …and save screenshots
@@ -248,6 +304,9 @@ node test/pilot.mjs jet loop   # fly one manoeuvre and print what happened (jet 
 - `test/flight.test.mjs` — Alpha Jet: trim, stall, flaps, top speed, control
   senses, roll rate, trim keys, ASSIST, artificial feel, autopilot, airbrake /
   afterburner, take-off, landing, crash rules, keyboard taps (35).
+- `test/lightning.test.mjs` — Lightning F6: ISA atmosphere and equivalent airspeed, Mach 1.1 at sea level / ~1.9 at
+  36,000 ft, fuel burn and flame-out, g limit, roll rate, trim, approach power, take-off, landing and rollout, crash
+  rules (28).
 - `test/light.test.mjs` — ultralight and paraglider: take-off / launch,
   cruise, climb, glide, controls, landings, crash rules, autopilot / cruise
   hold, paraglider brakes / speed bar / turns / pendulum / collapse and
@@ -257,13 +316,16 @@ node test/pilot.mjs jet loop   # fly one manoeuvre and print what happened (jet 
   Immelmann, rolls, split-S, stall, left / right spins; ultralight loop,
   Immelmann, roll, hammerhead, stall, spin; paraglider wingovers, spiral dive,
   full stall, spin, and no loops. Then loops and a spin flown through the
-  keyboard joystick, as a player would (35).
-- `test/map.test.mjs` — the real Bermuda map, roads, and all three aircraft at
-  their real start points: standing on the ground, taking off, air starts (29).
+  keyboard joystick, as a player would; plus the Lightning's loop, Immelmann, rolls, stall and spin (45).
+- `test/map.test.mjs` — the real Bermuda map, roads, and all four aircraft at
+  their real start points: standing on the ground, taking off, air starts (31).
+- `test/water.test.mjs` — the seabed and sea state behind the water: grid and value ranges, deterministic, the
+  lagoon's 5-25 m depth with seagrass and patch reefs, rim reef flats, shore profile, south-shore swell several times
+  the lagoon's, chop and surf only where exposed, reefs only on exposed shelf, benthic rules (26).
 
 The smoke test flies the real game through the real keyboard path: jet
 take-off, gear, bank, trim keys, ASSIST, cockpit / HUD cameras, autopilot,
-pause, restart; ultralight take-off, bank, cockpit; paraglider beach launch,
+pause, restart; Lightning menu card, reheat roll, rotation, gear, cockpit camera; ultralight take-off, bank, cockpit; paraglider beach launch,
 toggle turn that swings back level, cruise hold, pilot view. Headless software
 WebGL renders at only a few fps, so it drives game time with
 `window.__bs.advance(seconds)` — the same input → physics → camera → HUD
@@ -329,17 +391,27 @@ index.html      page shell, menu/pause/crash/help overlays, importmap
 styles.css      UI styling
 server.js       tiny static file server (port 8123)
 js/math3d.js    pure vector/quaternion math (no three dependency)
-js/flightModel.js  the 6-DoF flight model for all three aircraft (pure JS, Node-testable)
-js/airframes.js    Alpha Jet / ultralight / paraglider airframe descriptions (all tuning lives here)
+js/flightModel.js  the 6-DoF flight model for all four aircraft (pure JS, Node-testable)
+js/airframes.js    Alpha Jet / Lightning / ultralight / paraglider airframe descriptions (all tuning lives here)
 js/controls.js     keyboard joystick + key mapping (shared by the game and the tests)
 js/world.js     loads the baked map (land cover, roads, elevation, bathymetry, buildings)
 js/terrain.js   terrain chunks + land texture from the map, runway frame, physics height, blob shadow
 js/aircraft.js  aircraft registry: model, visual, starts, camera, HUD scales, sound, hints, crash text
-js/jet.js       procedural jet (body, gear, cockpit)
+js/jet.js       procedural Alpha Jet (lofted body, wing, gear, cockpit) + the shared wing / hinge / bar helpers
+js/lightning.js procedural Lightning F6 (body, gear, cockpit modelled from reference photos)
+js/loft.js      loft helpers shared by the jet and the ultralight (sections, airfoil thickness)
 js/lightModel.js   (old ultralight / paraglider model — no longer used, kept for reference)
-js/ultralight.js   procedural ultralight (wing, pod, prop, tail, gear, cockpit panel)
+js/ultralight.js   procedural ultralight (ribbed fabric wing, pod, prop, tail, gear, cockpit panel)
 js/paraglider.js   procedural powered paraglider (arched canopy, lines, pilot, paramotor)
-js/scenery.js   sky/ocean shaders, clouds, TXKF airport, buildings (white roofs), trees, palms, landmarks
+js/post.js      HDR post pipeline: MSAA target, bloom, grade, tone mapping, adaptive render scale, quality presets (K)
+js/clouds.js    3D sphere-impostor cumulus
+js/look.js      toon materials + outlines for the aircraft, moving sun-shadow rig
+js/fx.js        particles: afterburner, vapour, dust, tyre smoke, spray
+js/life.js      gulls, boats with wakes, cruise ship at the Dockyard
+js/scenery.js   sky shader, clouds, TXKF airport, buildings (white roofs), trees, palms, landmarks (builds the sea via water.js)
+js/seabed.js    reef-platform seabed + sea state: depth, reef / seagrass / sand, swell, chop, surf (pure JS, Node-testable)
+js/water.js     the see-through cartoon ocean: swell mesh, seabed march, satellite colour, absorption, caustics, foam, wreck shadows
+js/seamarks.js  real buoys, beacons, towers and blinking lights, plus the surveyed moorings
 js/roads.js     3D road network: draped asphalt ribbons, kerbs, lane markings, bridges, street lights
 tools/bake.mjs  one-off map download + bake (npm run bake) → data/
 tools/bake-lib.mjs  the baking pipeline (OSM + elevation → compact layers)
@@ -350,9 +422,11 @@ js/input.js     keyboard input
 js/ui.js        menu/crash/pause/help overlay logic
 js/main.js      game loop, state machine, cameras
 test/flight.test.mjs  Alpha Jet flight-model tests
+test/lightning.test.mjs  Lightning F6 flight-model tests (atmosphere, Mach, fuel, handling, landing)
 test/light.test.mjs   ultralight + paraglider flight-model tests
-test/aerobatics.test.mjs  loops, Immelmann, rolls, spins… for all three aircraft
+test/aerobatics.test.mjs  loops, Immelmann, rolls, spins… for all four aircraft
 test/map.test.mjs     real-map, roads and start-point tests
+test/water.test.mjs   seabed + sea-state tests (rough south shore, calm north lagoon), real survey layers, nav data and light patterns
 test/pilot.mjs        scripted test pilot (manoeuvres through the stick / rudder / throttle only)
 test/keys.mjs         headless keyboard pilot (the game's key mapping + keyboard joystick)
 test/smoke.mjs        Playwright browser smoke test
