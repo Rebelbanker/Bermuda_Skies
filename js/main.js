@@ -56,9 +56,11 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.3, 60000);
 
 const post = USE_POST ? createPost(renderer, scene, camera, { sunDir: SUN_DIR, quality: ['high', 'medium', 'low'].includes(URLQ.get('q')) ? URLQ.get('q') : (/[?&]lowq\b/.test(location.search) ? 'low' : 'high') }) : null;
-function renderFrame(dt) { if (post) post.render(dt); else renderer.render(scene, camera); }
+renderer.info.autoReset = false;               // the post pipeline renders several passes a frame: count them all (perf overlay, ` key)
+function renderFrame(dt) { renderer.info.reset(); if (post) post.render(dt); else renderer.render(scene, camera); }
 
-scene.add(buildTerrainMesh());
+const terrainGroup = buildTerrainMesh();
+scene.add(terrainGroup);
 const scenery = buildScenery(scene);
 loadMsg.remove();
 const blobShadow = makeBlobShadow(scene);
@@ -68,8 +70,8 @@ const fx = createFx(scene);                    // particles: afterburner, vapour
 const shadows = createShadowRig(renderer, scene, scenery.sun, SUN_DIR);   // real sun shadow under the aircraft (js/look.js)
 shadows.markReceivers();
 if (post) {
-  post.onQuality((Q) => { scenery.setQuality(Q, Q.msaa > 0); fx.setQuality(Q); life.setQuality(Q); shadows.setSize(Q.shadowSize); });
-  scenery.setQuality(post.Q, post.Q.msaa > 0); fx.setQuality(post.Q); life.setQuality(post.Q); shadows.setSize(post.Q.shadowSize);
+  post.onQuality((Q) => { terrainGroup.userData.detail?.setStrength(Q.detail ?? 1); scenery.setQuality(Q, Q.msaa > 0); fx.setQuality(Q); life.setQuality(Q); shadows.setSize(Q.shadowSize); });
+  terrainGroup.userData.detail?.setStrength(post.Q.detail ?? 1); scenery.setQuality(post.Q, post.Q.msaa > 0); fx.setQuality(post.Q); life.setQuality(post.Q); shadows.setSize(post.Q.shadowSize);
 } else scenery.setQuality({ clouds: 1 }, true);
 const shadowsOn = () => (post ? post.Q.shadows : true);
 
@@ -151,7 +153,7 @@ let lowFuelWarned = false;
 let crashTimer = 0;
 let crashShown = false;
 let menuT = 0;
-let fpsAcc = 0, fpsTimer = 0;
+let fpsAcc = 0, fpsTimer = 0, perfOn = false, perfCpu = 0, perfMax = 0, detailOn = true;
 let timeScale = 1;            // SHIFT+T accelerates 2x/4x/8x, T back to 1x
 let zoom = 1;                 // Z / X
 let hudBright = 0.9;          // H / SHIFT+H
@@ -402,6 +404,15 @@ function readControls(s2, inp, dt) {
     post.setQuality(next);
     flash(`GRAPHICS: ${next.toUpperCase()}`, 1.4);
   }
+  // PERFORMANCE OVERLAY (`): fps, frame time (avg / worst), CPU time per frame, draw calls, triangles. SHIFT+`: ground detail on / off to compare.
+  if (input.pressed('Backquote', { shift: false })) { perfOn = !perfOn; flash(perfOn ? 'PERFORMANCE READOUT ON (top right)' : 'PERFORMANCE READOUT OFF', 1.2); }
+  if (input.pressed('Backquote', { shift: true })) {
+    detailOn = !detailOn;
+    terrainGroup.userData.detail?.setStrength(detailOn ? (post ? post.Q.detail ?? 1 : 1) : 0);
+    if (scenery.cover) scenery.cover.enabled = detailOn;
+    if (scenery.sand) scenery.sand.enabled = detailOn;
+    flash(detailOn ? 'GROUND DETAIL ON · grain, grass, flowers, shells, blowing sand' : 'GROUND DETAIL OFF', 1.6);
+  }
   if (input.pressed('KeyM')) audio.setMuted(!audio.muted);
   if (input.pressed('Slash')) ui.toggleHelp();
   if (input.pressed('KeyR')) startGame(lastMode);
@@ -418,13 +429,17 @@ function frame(now) {
   // fps meter — real elapsed time (the capped dt made it read >= 20 fps forever)
   fpsAcc += 1; fpsTimer += rawDt;
   if (fpsTimer >= 0.5) {
-    ui.setFps(Math.round(fpsAcc / fpsTimer), post ? `${post.preset}${post.scale < 0.995 ? ' ' + Math.round(post.scale * 100) + '%' : ''}` : 'no post');
-    fpsAcc = 0; fpsTimer = 0;
+    const base = post ? `${post.preset}${post.scale < 0.995 ? ' ' + Math.round(post.scale * 100) + '%' : ''}` : 'no post';
+    const ri = renderer.info.render;
+    ui.setFps(Math.round(fpsAcc / fpsTimer), perfOn ? `${base} · ${(1000 * fpsTimer / fpsAcc).toFixed(1)} ms (worst ${(1000 * perfMax).toFixed(0)}) · cpu ${(perfCpu / fpsAcc).toFixed(1)} ms · ${ri.calls} calls · ${(ri.triangles / 1000).toFixed(0)}k tris` : base);
+    fpsAcc = 0; fpsTimer = 0; perfCpu = 0; perfMax = 0;
   }
 
+  const cpu0 = performance.now();
   update(Math.min(0.05, rawDt));   // physics/camera step (capped: slow frames slow the sim)
   if (post) post.adapt(rawDt, state === 'fly' || state === 'menu');
   renderFrame(rawDt);
+  perfCpu += performance.now() - cpu0; if (rawDt > perfMax) perfMax = rawDt;
 }
 
 // One game tick: input -> physics -> camera -> HUD. (No rendering, so the

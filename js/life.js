@@ -9,6 +9,7 @@ import { makeProjection } from '../tools/bake-lib.mjs';
 import { seabedAt } from './seabed.js';
 import { keepAlpha } from './post.js';
 import { toonifyAircraft } from './look.js';
+import { buildWhales } from './whales.js';
 
 function mulberry32(seed) {
   return function () {
@@ -322,6 +323,9 @@ export function buildLife(scene, ocean) {
   const boats = buildBoats(scene, world, sb, 70);
   const ship = buildCruiseShip(scene, world, sb);
   const ferries = buildFerries(scene, world);
+  // humpbacks off the paraglider launch beach (?nowhales switches them off)
+  const noWhales = typeof document !== 'undefined' && /[?&]nowhales\b/.test(location.search);
+  const whales = noWhales || !world.computeBeachStart ? null : buildWhales(scene, world, sb, (x, z) => (world.classAt(x, z) === CLS.SEA ? seabedAt(sb, x, z).depth : 0), world.computeBeachStart());
 
   const bs = [];
   const rng = mulberry32(31);
@@ -349,7 +353,7 @@ export function buildLife(scene, ocean) {
   }
 
   return {
-    boats, ship, birds, ferries,
+    boats, ship, birds, ferries, whales,
     setQuality(Q) { n = Math.round(MAXB * (Q.life ?? 1)); },
     update(dt, cam) {
       clock += dt;
@@ -379,6 +383,7 @@ export function buildLife(scene, ocean) {
       // boats: step at 30 Hz is plenty
       boatAcc += dt;
       if (boatAcc > 1 / 30) { boats.update(boatAcc); ferries.update(boatAcc); boatAcc = 0; }
+      if (whales) whales.update(dt, cam);
     },
   };
 }

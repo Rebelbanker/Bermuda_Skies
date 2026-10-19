@@ -1,0 +1,8 @@
+{
+  "name": "bermuda-skies",
+  "productName": "Bermuda Skies",
+  "version": "1.0.0",
+  "description": "A cartoon 3D flight simulator over Bermuda",
+  "author": "Alex Jones",
+  "main": "main.js"
+}

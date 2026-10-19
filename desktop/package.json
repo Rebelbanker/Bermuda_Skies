@@ -1,0 +1,20 @@
+{
+  "name": "bermuda-skies-pack",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "stage": "node stage.mjs",
+    "dist": "node stage.mjs && electron-builder --win portable --x64"
+  },
+  "build": {
+    "appId": "bm.bermudaskies.game",
+    "productName": "Bermuda Skies",
+    "directories": { "app": "app", "output": "dist" },
+    "asar": true,
+    "compression": "maximum",
+    "win": { "target": [{ "target": "portable", "arch": ["x64"] }], "icon": "icon.ico", "signAndEditExecutable": false },
+    "portable": { "artifactName": "Bermuda-Skies.exe" },
+    "files": ["**/*"]
+  },
+  "devDependencies": { "electron": "^33.0.0", "electron-builder": "^25.1.8" }
+}

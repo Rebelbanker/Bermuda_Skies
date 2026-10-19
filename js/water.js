@@ -351,10 +351,10 @@ const FRAG = /* glsl */`
     vec2 fuv = (p - fbox.xy) * fbox.zw;
     float inBox = step(0.0, fuv.x) * step(fuv.x, 1.0) * step(0.0, fuv.y) * step(fuv.y, 1.0);
     float dShore = texture2D(shoreTex, fuv).r * 120.0;
-    float wash = mix(6.0, 62.0, sSea * sSea);
+    float wash = mix(2.2, 62.0, sSea * sSea);            // sheltered harbours: a thin faint lap, not a white band (aerial photos show none)
     float f = (1.0 - clamp(dShore / wash, 0.0, 1.0)) * inBox;
     float lap = 0.5 + 0.5 * sin(dShore * mix(0.55, 0.22, sSea) - time * mix(0.9, 2.6, sSea) + vn(p * 0.05) * 6.0);
-    foam = max(foam, smoothstep(0.55, 0.95, f) + 0.6 * smoothstep(0.08, 0.7, f) * lap);
+    foam = max(foam, (smoothstep(0.55, 0.95, f) + 0.6 * smoothstep(0.08, 0.7, f) * lap) * mix(0.4, 1.0, sSea));
     // surf: breaking lines marching shoreward across the surf zone, plus boiling whitewater
     float nz = vn(p * 0.045 + vec2(time * 0.05, -time * 0.03));
     // each wave has its own spacing, strength and break-up so the lines never look like a comb

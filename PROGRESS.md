@@ -809,84 +809,103 @@ The eye is at (0, 1.42, -2.45); the windscreen arch sits about 24 deg above the 
 - Fuel burns but the aircraft mass stays constant. No drag chute, no airbrake visual, no squadron livery.
 - Mach effects (wave drag, thrust lapse, EAS) exist for the Lightning only; the other three still fly in sea-level air.
 
-## Session 14 (2026-10-17) — Bermuda reef atoll + real water colours (Claude)
-User request: "accurately represent the Bermuda reef atoll on the map with water colours that show the actual colour in that
-location. Amend the scenery to better reflect the ocean reality of Bermuda."
-Backups of the three files touched: `_backup_before_reef_colours/`. Visual only; flight model untouched.
+## Session 16 (2026-10-18) — proposal: frame rate at altitude + close-range detail (Claude)
+Investigation only: no sim code was changed. The full proposal is a doc ("Bermuda Skies: performance and close-range detail proposal"); decisions are waiting on Alex. See the Mac copy of PROGRESS.md for the full entry.
 
-What looked wrong (top-down + low-level renders of Session 12): the rim reef was a 4 km wide dark carpet with a neon-cyan
-halo, the lagoon was mostly dark seagrass "continents", shallow sand glowed pure cyan (red absorption too strong), there was
-no line of breakers on the outer reef, and harbours / the Great Sound looked identical to open ocean.
+## Session 17 (2026-10-18) — close-range ground detail, grass, blowing sand, performance readout (Claude)
+Alex chose code-generated textures and asked: "Make it real. Can we add grass? Blowing sand? Small details?" Visual only (flight model untouched). Backups in `_backup_before_detail/`.
 
-### `js/seabed.js`
-- The rim reef is now zoned by distance in from the platform's outer slope (the 14 m contour of the source grid):
-  reef crest 1-2.5 m on the outer edge (solid coral), fore-reef terrace 2.5-6 m (patchy, thinning inwards), sandy back-reef
-  6-10 m, plus a short fore-reef drop-off just outside the crest. Real platform shape is unchanged.
-- Lagoon patch reefs are now scattered round heads 45-155 m across on a sandy floor (denser near the rim) instead of large
-  noise continents. Seagrass is rarer in the open lagoon and thickest in the enclosed sounds and harbours.
-- New per-cell layers: `turb` (enclosure = land within ~1.5 km: Great Sound, harbours, Castle Harbour, St George's),
-  `pink` (pink-sand bottom within ~450 m of exposed south-shore beaches), `rimCrest` + `rimEdge` (breaker zone on the rim).
-- Surf: breakers along the rim crest (stronger where the swell reaches it); general reef-flat surf only where < 5.5 m deep.
+### What was added
+- **`js/detail.js` (new) — ground detail layer.** The terrain shader (patched in `terrain.js`) now multiplies the land colour by painted detail tiles: grass blades, sand grain with ripples (rotated perpendicular to the wind), rock cracks, pavement. Tiles are painted on canvases at startup (grass 512, sand 512, rock 512, pave 256; 0 MB download). A 6 m RGBA8 weight texture (about 44 MB GPU) says how much grass / sand / rock / pavement each class gets. It fades in between 380 m and 60 m from the camera, with a macro-scale second sample so it does not look tiled. Noise is reduced up close.
+- **`js/groundcover.js` (new) — instanced ground cover** in camera-centred ring buffers (only newly entered cells are regenerated; 260 cells/frame budget): grass tufts, wild flowers (yellow / white / pink), pebbles, shells (pink), seaweed and golden sargassum at the water line, driftwood, pale dune grass, big grass clumps, shrubs (oleander / hibiscus colours). Distance fade is done in the vertex shader by shrinking toward the instance origin (no fog). Wind sway. Hidden above 110 m AGL.
+- **`js/sand.js` (new) — blowing sand** on beach cells only: streaks along the ground and floating grains, gusting with the wind, fading with distance (no fog); hidden above 90 m AGL.
+- **Performance readout and switches (`main.js`):** **`** (backquote) toggles fps, frame ms (average / worst), CPU ms, draw calls and thousands of triangles. **Shift+`** turns the whole ground detail / cover / sand layer on and off, to see what it costs on the real GPU.
+- **Quality presets (`post.js`):** `detail` field: high 1.0, medium 0.8, low 0 (K cycles presets).
+- **URL flags:** `?nocover` (no cover or sand), `?nodetail` (no texture detail).
+- Wind is shared: `WIND = {x: 3.4, z: 1.1}`, same as the clouds.
 
-### `js/water.js`
-- Colour model retuned to satellite true-colour: red absorption 0.27 -> 0.15 /m so shallow sand reads pale aqua, not neon;
-  depth ramp pale turquoise (shallows) -> clear azure (20-30 m platform slope) -> deep Sargasso indigo (beyond the drop-off).
-- Enclosed harbour / sound water loses blue faster and turns green (`turb`); south-shore sand is pink (`pink`).
-- Reef / seagrass / sand palettes: brown-olive coral, darker green seagrass, creamy sand; less grain.
-- Rim breakers: broken white band on the crest and wave lines rolling in across the terrace, parallel to the reef edge.
-- Sargasso Sea: golden-brown sargassum weed in wind-aligned streaks on the deep water off the platform (near-field only).
-- New texture `seaTex3` (RGBA8: turb, pink, rimEdge, rimCrest).
+### Cost (measured, headless)
+About +307 k triangles and +13 draw calls below 110 m AGL; nothing is drawn above that. Frame-rate impact on the real GPU is NOT yet measured.
 
 ### Tests
-- `test/water.test.mjs`: the "rim-reef flats >= 5,000 cells" check became "rim reef exists (>= 1,500 sampled cells)" because
-  the rim is a thin crest now, not a 4 km carpet. Still 26 checks; `npm test` = 208, all pass. Seabed build ~1.9 s.
-- Renders reviewed (headless Chromium): whole-atoll overview (before / after), lagoon, north rim from inside and outside,
-  south shore beaches, Great Sound, west rim, `?lowq&q=low`.
+New `test/detail.test.mjs` (14): layers, weights, hash, ring-buffer slotting, placement rules against the real map (nothing on sea, nothing on roads, beach items only on the beach, weed only near water, colours, counts). `npm test` now runs seven suites, 239 pass. Run from the Mac folder too: pass.
 
-### Known limits
-- No real reef survey or satellite data was reachable (allow-listed network): colours come from known Bermuda appearance and
-  the existing 100 m depth grid. The rim crest, patch reefs, seagrass, pink sand and harbour clarity are rule-based, not surveyed.
-- The deep pocket inside the west rim and the "hole" in the Great Sound are in the source depth grid and were left as they are.
-- Seen only in headless software renders, not on the real GPU.
+### Synced to the Mac folder
+10 files: new `js/detail.js`, `js/groundcover.js`, `js/sand.js`, `test/detail.test.mjs`; edited `js/terrain.js`, `js/scenery.js`, `js/post.js`, `js/main.js`, `index.html` (two help lines), `package.json`. MD5s match the cloud copies.
 
-## Session 15 (2026-10-17/18) — real reef, depth, colour and navigation data (Claude)
+### Caveats / known issues
+- Seen only in headless software renders (SwiftShader). The blowing-sand animation was not observed moving. Full browser smoke test not re-run this session.
+- The old flat-shaded icosahedron trees now look out of place next to the grass; buildings are still plain boxes.
+- Blowing-sand streaks can drift visibly over shallow water.
+- Cover is hidden above 110 m AGL, so a switch may be visible when climbing (to be tuned on the real machine).
 
-Request: with open web access working, replace the rule-based reefs and guessed colours with real data on Bermuda's reefs and navigation.
+### Next (waiting for Alex's go-ahead)
+1. Bermuda building detail: windows, shutters, eyebrow arches, white stepped roofs, hotel and high-rise facades, switched on by size on screen.
+2. Better trees (3 levels of detail) and size-on-screen culling for palms, moorings and buildings.
+3. Altitude-aware MSAA / bloom / resolution policy; terrain level of detail (keep `meshHeight()` identical for wheels and feet); near shadows.
 
-### What changed
-- **Real depth** (`data/sbDepth.bin.gz`, 50 m, 0.1 m units): the Government 5 m depth contours (6.1 M densified vertices) solved into a surface by Laplace
-  interpolation (pyamg), with land (0 m), boiler reefs (1 m) and the rim-reef polygon (1.2-4.6 m crest profile) held fixed. Replaces the blurry 100 m grid inside the box.
-- **Real reef / seagrass maps** (`data/sbBenthic.bin.gz`, RGBA8 at 50 m = reef cover, seagrass, rim-reef polygon, distance in from the outer edge). The reef-zone polygons NEST
-  (the "Fore Reef" polygon is the whole platform), so they are combined: rim + boiler + lagoonal patch reefs + terrace (0.55). Seagrass = the 1997 survey beds. The rim crest/surf bands now follow the real rim polygon.
-- **Real water colour** (`data/wcolor.bin.gz`, RGB8 at 25 m): Sentinel-2 L2A median of 10 clear scenes. L2A is over-corrected over water (negative, spectrally flat error that differs per scene),
-  so each scene is shifted to a clear-water reference at open-ocean points before the median; then a 60x60 table maps (B02, B03) to display colour (`tools/real/fit_lut.py`). The earlier
-  "pale aqua lagoon" was wrong: the real lagoon is a rich mid-blue with bright turquoise reef bands and shoals; the sounds are greener, the deep ocean dark navy.
-- **water.js**: new `seaTex4` (colour map) blended at 92-98 % over the optical model (the model keeps sun-angle lighting, caustics, bed texture, foam); a domain warp hides the 25 m texels up close;
-  a touch of cobalt in deep water; surveyed wrecks as dark hull shadows on the bottom (positions real, size and heading made up per wreck). Falls back to the old look without the layers.
-- **seabed.js**: `world.real` branch uses the real depth / reef / grass / rim data; the sea state (swell shadowing, wind fetch, surf), turbidity and pink sand are still computed.
-- **Navigation** (`data/navaids.json`, `js/seamarks.js`): 241 marks (can / cone / pillar / cardinal buoys, channel stakes, beacons, towers) with real colours, topmarks and light characteristics
-  (64 lit; flash groups and periods parsed from the chart text and blinked); lamps grow with distance so a flashing light carries from kilometres. 38 wrecks, ~6,000 moorings (one instanced mesh),
-  and **ferries** (`js/life.js`, 4 hulls shuttling on the real ferry-route lines with a dwell at each end). The two real lighthouses were already landmarks and are not duplicated.
-- **Tools**: `tools/real/` holds the whole pipeline (README lists sources). `data/ATTRIBUTION.txt` updated.
-- **Tests**: `test/water.test.mjs` 26 -> 43 (real layers, colour sanity, rim crest depth, patch reefs, nav data, light patterns); three procedural-only expectations were loosened for real data
-  (shore profile, seagrass exposure, lagoon seagrass). `npm test` = 225 pass (35 + 28 + 43 + 45 + 31 + 43).
-- Checked in headless renders (overview, lagoon, rim, south shore, harbour, sounds, buoys, towers, wrecks, moorings, ferries). Old files backed up in `_backup_before_real_data/`.
+## Session 17c (2026-10-18, late evening) — grass draw distance (Claude)
+Alex: "The grass draw distance is too low, it pops into view instead of appearing when it gets bigger than a pixel." Cause: the only grass objects were 0.4 m tufts in a 34 m ring (each fading out between 20 and 34 m, when still 10+ px tall); beyond that only flat ground texture. Real-size tufts are bigger than a pixel out to roughly 400-800 m, which is not affordable as instances, so grass is now three overlapping levels of detail, each thinning into the next, plus a size-on-screen rule:
+- **Tufts** (2 m cells, ring 88 m across, 4 per cell, 5 blades): full size, each instance has its own cut-off between 22 and 44 m.
+- **Clumps** (6 m cells, 312 m across, 2 per cell): tufts 2.2x bigger, in between 14-30 m, out between 70 and 156 m.
+- **Patches** (18 m cells, 792 m across, 2 per cell): tufts 5x bigger, in between 60-120 m, out between 200 and 396 m.
+- **Size-on-screen rule (vertex shader):** each instance computes its apparent height in pixels (uses the real screen pixel angle from the camera fov and window height) and is dropped once it would be under 1 to 3 px (a random threshold per instance, so it thins instead of switching). Cover still never scales, so nothing grows.
+- Each level of detail stops above its own height: tufts 70 m AGL, small items 45 m, clumps and patches 170 m (before: everything stopped at 110 m).
+- Ground grain (grass/sand texture) now fades out between 100 and 650 m (was 60-380 m) so the texture carries the grass beyond the objects.
+- Cost (headless, ground level): about 304 k triangles in 10 draw calls (before about 307 k); 228 k at 50 m; 111 k at 100 m; none at 200 m. `?nocover` still switches it all off.
+- New test: patches stay off sea, beaches and roads (`test/detail.test.mjs` now 16). `npm test` = 8 suites pass in the cloud.
+- Limits (honest): true 1-pixel grass would need real-size tufts out to about 400-800 m, which is far more instances than the budget allows; the largest patches are 5x real size and the last of them still disappears at about 10 px at the 400 m ring edge, mostly thinned out before that. Seen only in headless renders (eye level, 12 m, 60 m).
+- Synced to the Mac folder on 2026-10-19 (groundcover.js, detail.js, scenery.js, test/detail.test.mjs); Mac `npm test` = 8 suites pass. This entry also still needs appending to the Mac PROGRESS.md.
 
-### Known limits
-- Licence: the Bermuda ArcGIS feature services do not state a licence in their metadata (confirm before redistributing the baked files). The colour table was fitted against the EOX s2cloudless-2020 mosaic
-  (CC BY-NC-SA) as a reference only; no EOX pixels are shipped, but re-fit against your own reference if that matters.
-- Data size: `data/` grew by about 6 MB (wcolor 4.2 MB, sbDepth 1.4 MB).
-- Wreck size and heading are not surveyed. Seagrass is the 1997 survey (beds have moved). The satellite shows a snapshot (median of 2022-2026), including some sun-glint/turbidity residue.
-- `world.height()` (physics) still uses the old 100 m grid, so landings on water follow that, not the new depth.
-- Seen only in headless software renders, not on the real GPU. The first load decodes about 6 MB more data.
-- Ideas: dive sites / coral-cover layers (downloaded but unused), shipping lanes for the cruise ship, night lights and glow on the nav lamps, use the breaker line for surf.
+## Session 17d - grass popping in and out (Claude, 2026-10-19)
+Alex, after taking off in the paraglider: "a small visual bug where grass pops in and out of view within render range."
+- **Cause:** every grass instance (tuft, clump, patch) switched fully on or off in a single frame at its own random distance (and for the size-on-screen rule), so as you climb or move the cover blinked in and out one piece at a time; the 5x patches were the most visible. Also each level's mesh was switched off at a fixed height above ground (patches at 170 m AGL) while its items were still 20+ px tall, and the outer fade distances of tufts (44 m), small items (26 m), clumps (156 m) and patches (396 m) were slightly beyond what the camera-centred rings actually hold in the leading direction, so some cells appeared at the edge while their items were already in range.
+- **Fix (`js/groundcover.js` only):** each instance now fades over a soft band (about 12 % of its distance, minimum 1 m) at its inner and outer cut-off and at its size-on-screen cut-off (fading from half to full of its 1-3 px threshold), passed to the fragment shader as `vFade` and drawn with a fine screen-door dither (interleaved gradient noise), so cover thins smoothly instead of switching; the largest change per instance per metre of travel is about a quarter of what it was. Still nothing scales, so nothing grows. Outer fade distances pulled inside the ring coverage: tufts 40 m, pebbles 24, weed 24, drift 24, clumps 150, patches 378. The height cut-offs now equal the end of each fade (tufts 40 m AGL, small 24, clumps 150, patches 378; patches therefore now draw up to 378 m instead of 170, nothing visible changes at the switch).
+- **Verified:** `npm test` = 8 suites pass; headless climb sequence (3, 15, 30, 45, 80, 160 m) renders with no console errors. NOT measured: real-GPU look or frame rate. Discard-based dither turns off early-z for these meshes; cost expected to be small but unmeasured. If the stipple is visible or the frame rate dips, tell me and I will switch to alpha-to-coverage.
 
-## Session 16 (2026-10-18) — proposal: frame rate at altitude + close-range detail (Claude)
-Investigation only: no sim code was changed. The full proposal is a doc ("Bermuda Skies: performance and close-range detail proposal"); decisions are waiting on Alex.
-- **What is drawn (headless, after culling):** about 270–290 draw calls, 1.7–1.8 M triangles at 800–9,000 m, 2.64 M at 150 m. At altitude about 1.5 M of 1.7 M triangles come from four systems with no distance simplification: buildings 472 k (`buildBuildings`: 3 InstancedMeshes, one bounding sphere, 21,203 buildings), palms 451 k (`buildPalms`: two global InstancedMeshes, never range-culled), terrain 451 k (`buildTerrainMesh`: 141 chunks of 41×41 vertices, no LOD), moorings 119 k (`seamarks.js`, about 6,000 × 20 triangles). Trees are already range-culled (4 k at altitude, 746 k at 150 m, 7.1 M exist). Shadows only from aircraft, below 330 m. Ocean shader loops already gated (12 km / 7 km).
-- **Likely cost at altitude is pixels** (about 7.7 M px at dpr 2, MSAA 4x, HDR, 5-level bloom, ocean across most of the screen). Not provable in a software renderer.
-- **Why low flying feels flat:** land texture 6 m/texel plus noise multiplier, terrain vertices every 25 m from a 24 m grid, trees are one flat-shaded icosahedron, no ground cover, buildings are plain boxes. Water is the strongest layer.
-- **Proposed phases:** 0 performance overlay (frame ms, calls, triangles, per-system switches, GPU timers); 1 palm / mooring / building distance rules plus altitude-aware MSAA, bloom and resolution; 2 ground detail layer per land class, ground cover, shoreline; 3 terrain LOD then finer near terrain (keep `meshHeight()` identical for wheels and feet); 4 proper trees and building detail; 5 near shadows and per-preset tuning.
-- **Decisions asked of Alex:** target display and fps, aircraft priority, MSAA off at altitude, generated vs baked textures, cartoon vs more realistic texture style.
-- **Caveat:** all numbers are from CPU software rendering. Counts are exact, timings were too noisy to use, no frame-rate gain is promised before phase 0.
-- Cloud-only tooling: `prof.mjs` (drawn triangles per system by altitude), `cam.mjs` (free-camera renders), `lowshots/` (four low-altitude reference renders).
+## Session 18 - houses and roofs (Claude, 2026-10-19)
+Alex: "Go ahead with houses and roof now." Visual only (flight model untouched). New files `js/houses.js`, `js/houses-plan.js`, `test/houses.test.mjs`; `js/scenery.js` edited (`?oldhouses` brings the old plain boxes back for comparison); `package.json` test script now ends `&& node test/houses.test.mjs`.
+- **Calibrated against the aerial photos first** (Esri World Imagery z18 tiles of Mangrove Bay / Flatts / Hamilton Harbour, reference only, nothing shipped): from above Bermuda is white roofs; houses are hipped roofs built in low steps, very often two or three wings of different height; chimneys; hotels and offices flat-roofed with a parapet. The 21,203 real footprints line up with the photos (checked by rendering the same patch from straight above at the same scale).
+- **Roofs:** a hip roof in white steps (4 steps near, 2 mid, 1 far) with a flat top and an eave fascia; six shapes: three hips by footprint proportion (pyramid-ish, short ridge, long ridge), an L-shaped house with a lower second wing and a valley between the roofs (about 45 % of the larger houses), a flat roof with parapet (same buildings as before: hotels, offices, big sheds), and a plain shed roof. 90 % of roofs white, 10 % grey, large flat roofs grey for the 3 type-4 buildings. Chimneys on about 60 % of pitched roofs; plant rooms on some flat roofs.
+- **Walls (all painted in the fragment shader, 0 MB download):** windows with white frames and mullions, shutters (white, bottle green, navy, black, pale blue, with louvre lines when close), a door on one face with the shutter colour, eyebrow arches over the ground-floor windows and doors of about 45 % of houses, a plinth and a cornice; hotels and offices get a grid of larger windows by floor. Everything dissolves into the plain wall colour as it gets smaller than a couple of pixels, so nothing shimmers. Glass has lower roughness. Shaded roof slopes keep a little glow (emissive 0.17) so they still read as whitewash.
+- **Size on screen, no fog:** each building is drawn at the level its longest side calls for: 140 px or more full detail (a 15 m house inside about 160 m on a retina screen), 18 px mid (to about 1.2 km), 1.2 px far (plain hip, to about 18 km), below that not drawn. 12 % hysteresis. The three levels share the same outline, so switching shows only the steps and fascia appearing. Distance is 3-D, so from altitude nothing close is drawn.
+- **Cost (headless, retina pixel size):** drawn triangles 430-580 k at the densest town (old boxes about 510 k, always); 290-320 k at 18 km because the sub-pixel buildings are dropped; draw calls 8-21. CPU: 0.05 ms per frame idle, about 0.3 ms per frame averaged flying at 250 m/s over town (an eighth of the buildings are re-checked each frame; the instance buffers are repacked at most 12 times a second, median about 1 ms, worst about 6 ms).
+- **Aerial comparison:** footprints match; at first the roofs rendered grey where the photos show white, so albedo and the whitewash glow were raised until they read white.
+- **Tests:** `test/houses.test.mjs` = 22 (geometry orientation / bounds / no NaN at every level, same outline at every level, triangle budgets, size-on-screen thresholds and hysteresis, shape choice on the real buildings, same flat-roof set as before). `npm test` = 9 suites.
+- **Honest limits:** footprints are bounding rectangles, so the L-shaped wings, window positions, doors, shutter colours and chimney positions are invented by rule, not read from real houses; no terraces, balconies, porches, solar panels or roof water-catchment details; pools, docks and boathouses are still missing (the next gap-list items); the roofs may read too bright in a very bright sky; the window shader costs fragment time (not measured on the M2 Max); seen only in headless software renders, never on the real GPU.
+- **Browser smoke test:** `node test/smoke.mjs` = SMOKE OK, 0 console errors (all four aircraft; run before the last one-line change). That change: any camera jump over 150 m (respawn, restart, aircraft change) re-checks every building at once, instead of one eighth per frame, so there is no gap of a few frames.
+
+## Session 18b - turquoise marks on the beaches (Claude, 2026-10-19)
+Alex: "The beaches have lots of weird light/blue marks where sand should be." Visual only.
+- **Cause:** a byte-overflow bug in the land-colour texture (`buildLandTexture`, `js/terrain.js`). Each texel's class colour is multiplied by a brightness variation of 0.88-1.2; pale beach sand is (238, 212, 186), so red reached about 285 and a `Uint8Array` wraps instead of clamping (285 becomes about 29). Those sand texels turned into (5, 232, 203), turquoise, in 6 m blocks, softened by the texture filtering. It was in the terrain colour itself: not the ocean, the grass/detail layers or houses (still there with `?nodetail`, `?nocover`, the water hidden and every other object hidden).
+- **Fix:** the texel colour is scaled down (hue kept) when any channel would exceed 255. Beach texels that were turquoise island-wide: all of them now sand, 0 of 10,257 turquoise. No other class could overflow (only sand is that pale).
+- **Verified:** launch beach and its approach rendered before/after (115, 55 and 12 m up); `npm test` all suites pass. Not seen on a real GPU.
+
+## Session 19 - humpback whales off the launch beach (Claude, 2026-10-19)
+Alex: "Add pod of humpback whales off the beach where the paraglider starts - they sometimes come closer to shore there into about 60ft of water." Visual only. New `js/whales-plan.js` (behaviour, pure), `js/whales.js` (model, spray, drawing), `test/whales.test.mjs` (19); `js/life.js` edited (`?nowhales` switches them off); `package.json` test script extended.
+- **The pod:** four humpbacks (13.8 m cow, 5.6 m calf alongside her, 13.0 m and 12.4 m adults) cruising at about 4 knots between waypoints. They start in the nearest 60 ft water straight out from the launch (about 2 km east-south-east of the beach at Alex's launch point) and never go into water shallower than 17.5 m (57 ft; they are held to the real depth map, depth steps are 15 m then 19-20 m, so in practice 19 m and deeper). Waypoints: 45 % ask for the shallowest water they use (60-80 ft), the rest anywhere deeper, always within 3.6 km of the beach, always a clear line in deep water to get there.
+- **What each whale does:** cruises 2-5 m down (calf shallower), rises and blows (a bushy 3 m spout, several blows spaced 5-7 s) while its back breaks the surface, then usually cruises again; about 15 % of surfacings are a sounding dive (arches, flukes up and splash, goes 12 m down for 25-50 s), 5 % a spy-hop (head straight up, a third of the body out), and a breach (about 3.5 % for the adults, 10 % for the calf; launches from 5 m down, the whole body clears the water, rolls and lands with a big splash). Over an hour: about 700 blows, 35 sounding dives, 20 breaches, 20 spy-hops across the pod.
+- **Model (code only, 0 MB):** lofted body with slate back, white throat and belly, dorsal hump and small fin, snout tubercles, eyes; long white flippers on pivots that sway (and spread in a breach); flukes with a white underside and a trailing-edge notch; the tail end swings in the vertex shader. About 2,200 triangles per whale. Toon shading to match the boats.
+- **Underwater look:** the sea never writes depth, so whale parts below the surface are tinted toward the water colour and fade with depth in the fragment shader: a whale 3 m down is a dark shape with glowing flippers, one at 12 m a faint shadow. Spray is instanced billboards (blows, splashes, spreading foam).
+- **Tests (`test/whales.test.mjs`, 19):** body proportions, geometry sanity, pod never shallower than 17.5 m over a one-hour run (3 more seeds checked by hand), only a breach leaves the water, breach height 1.5-6 m, whales stay within 80 m of the pod centre, speeds under 5 m/s, pod stays within 4 km of the beach, blows / sounding / spy-hop / breach all happen, deterministic.
+- **Honest limits:** from the paraglider (115 m up) a 13 m whale 2 km away is only a few pixels wide; the blows and breaches are what you will notice, and they get clearly visible inside about 1 km. Humpbacks in Bermuda are really there in March-April; this pod is there all year. Seen only in headless renders (surface, above, breach, spy-hop, sounding); the sea state does not move the whales (they sit on a flat surface).
+
+## Session 20 - traffic on the main roads (Claude, 2026-10-19)
+Alex: "add car, bus, and scooter traffic on the main roads (the one with a painted centreline)", then: "The main roads, South Road, Middle Road, North Shore Road, etc. Not the small side streets." Visual only. New `js/traffic-plan.js` (network and behaviour, pure), `js/traffic.js` (models and drawing), `test/traffic.test.mjs` (22); `js/roads.js` edited (now returns `net`, the main-road centre lines with their surface and bridge heights, airport pavement cut out); `js/scenery.js` edited (`?notraffic` switches it off); `package.json` test script extended.
+- **Which roads:** only the primary and secondary roads (kinds 0 and 1 in the OSM data, 228 ways, about 101 km, 8 m / 7 m wide: South Road, Middle Road, North Shore Road, Harbour Road and so on). Tertiary, residential and service roads get none.
+- **Vehicles (1,200 by default, 12 per km of main road):** 58 % small cars (under 4 m, 1.65 m wide, a Bermuda palette: mostly white and silver, some black, blue, red, green), 34 % scooters with helmeted riders in bright jackets, 4.5 % buses in pink with a blue stripe, 3.5 % vans. Models are code (flat-shaded, toon, 160-300 triangles each), paint is a per-instance colour so four instanced meshes draw the whole fleet; each is drawn only while it covers about a pixel on screen (a car out to about 5 km).
+- **Behaviour:** they keep LEFT, follow the vehicle in front, slow for bends (2.2 m/s^2 sideways), turn onto other main roads at junctions (35 % at a junction they pass, always at a way's end), wait at a junction until there is room, turn round at dead ends, and buses stop for 9-18 s every 350-900 m on a straight stretch of at least 220 m. Speeds 6-10 m/s (the limit is 35 km/h). They follow the real road surface and bridge decks, pitch with the slope, scooters lean into bends. Turning between roads cuts through the junction smoothly.
+- **Cost:** the whole fleet updates in well under 1 ms per frame (node, includes building it); draw calls +4; triangles drawn depend on how many are within a few km (about 8 k at 250 m up over a town; at most about 250 k with all 1,200 in view).
+- **Tests (`test/traffic.test.mjs`, 22):** model sizes (a car under 4.3 m long and 1.7 m wide, bus 10.5 x 2.4 x 3.1 m), the network is only primary and secondary roads, about 100 km, nothing on the runway, drive on the left (over 97 %), speed under 10.5 m/s, no gridlock (under 6 % stopped), no piling up in queues, no jumps over 3 m in a step, determinism, cost.
+- **Problems found on the way:** vehicles piled up at junctions (cars entered a lane with no check for room, then a dwelling bus blocked the queue; roundabout arms deadlocked) -> a vehicle now waits for room, buses stop only on proper stretches, and short links under 160 m are free-flowing with no queues. Vehicles jumped 4 m when they changed to a way whose direction was opposite -> they now cut through the junction on a melting offset.
+- **Honest limits:** vehicles do not stop at junctions for each other (they may pass through each other briefly), no brake lights, headlights or indicators, wheels do not turn, no traffic on side streets or at the airport, one-way dead ends restart the vehicle at the start of the road (a jump, rare), no night lights. Seen only in headless renders at 3 m to 1.5 km. Traffic does not react to the aircraft.
+- **Browser smoke test (added after Sessions 19-20):** `node test/smoke.mjs` = SMOKE OK, no page errors, 0 console errors, with the whales and traffic in the world.
+
+## Session 21 - Windows executable (Claude, 2026-10-19)
+Alex: "package everything into a Windows executable I can share with my non-technical friends." Packaging only; the game code is unchanged.
+- **What it is:** `Bermuda-Skies.exe`, a single portable file of about 82 MB (Electron 33, built with electron-builder, NSIS portable target). Double-click and the game opens in its own window: no browser, no Node, no install, no admin rights. Windows unpacks it to a temp folder on each run (a few seconds on first start). F11 or Alt+Enter = full screen; the game's own keys (F1-F6) are untouched; the Electron menu bar, F5 and Ctrl+R reload are off.
+- **How it loads the game:** `desktop/app/main.js` serves the bundled files from a private `app://` scheme, so no network port is opened and there is no firewall prompt. The game needs no internet. Settings still persist (localStorage) between runs. One copy at a time (a second launch focuses the first).
+- **Where it lives:** `desktop/` in the project (package.json, stage.mjs, main.js, icon.ico/png, README.md). `npm install && npm run dist` inside `desktop/` rebuilds it (verified on Linux x64 in the cloud workspace only; the NSIS step failed in the Mac's Linux VM and a real Mac/Windows build is untested, so ask Claude to rebuild); `stage.mjs` copies index.html, styles.css, js/, data/, tools/bake-lib.mjs and the three.js files the game imports into the app. A NEW top-level file or folder the game loads must be added to `stage.mjs` (the game's imports were checked: none missing).
+- **Two packaging traps found and fixed by testing the real package:** (1) `js/*.js` imports `tools/bake-lib.mjs`, which I had left out, so the first build could not have started; (2) electron-builder silently drops any folder named `node_modules`, so three.js ships as `lib/three/` and `stage.mjs` rewrites the importmap in the packaged index.html (the project's own index.html is unchanged).
+- **Tested:** the packaged `app.asar` run in Electron (Linux build of the same version, software GL): app:// loading, menu, paraglider start on the beach, HUD, zero page errors and zero failed requests. The Windows .exe wrapper itself could not be run here (no Windows), so the first real Windows launch is Alex's to confirm.
+- **Honest limits:** not code-signed (costs money), so Windows SmartScreen shows "Windows protected your PC" on first run: More info, then Run anyway. Browsers and email may flag or block a downloaded .exe; share by Dropbox/Drive link, or zip it. The exe icon on the file itself is the stock Electron one (editing it needs Windows tools); the window, taskbar and the installer-stub use the cartoon jet icon. Needs a PC with a working graphics driver (WebGL 2); the game is heavy, so older laptops with integrated graphics will be slow (Low quality in the menu helps). 64-bit Windows 10/11 only. No Mac or Linux build yet (the same folder can build them).

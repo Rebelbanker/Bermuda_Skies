@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { keepAlpha } from './post.js';
 import { smoothstep } from './math3d.js';
 import { CLS } from './world.js';
+import { createGroundDetail } from './detail.js';
 
 let world = null;
 
@@ -138,6 +139,9 @@ export function buildLandTexture(w) {
         const t = (r / 255) * (w.roads ? 0.38 : 0.92);
         rr += (112 - rr) * t; gg += (112 - gg) * t; bb += (114 - bb) * t;
       }
+      // keep within a byte: a Uint8Array wraps instead of clamping, so pale sand (238 x up to 1.2) used to wrap its red to ~20
+      // and turn turquoise. Scale the colour down (hue kept) rather than clipping a channel.
+      const mx = Math.max(rr, gg, bb); if (mx > 255) { const s = 255 / mx; rr *= s; gg *= s; bb *= s; }
       data[o] = rr; data[o + 1] = gg; data[o + 2] = bb; data[o + 3] = 255;
     }
   }
@@ -160,6 +164,7 @@ export function buildTerrainMesh() {
   const tex = buildLandTexture(w);
   const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.5, roughness: 1, metalness: 0 });
   const WORLD_W = L.w * L.res, WORLD_H = L.h * L.res;
+  const detail = typeof document !== 'undefined' && !/[?&]nodetail\b/.test(location.search) ? createGroundDetail(w) : null;   // close-range grain (js/detail.js)
   mat.onBeforeCompile = (sh) => {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
@@ -170,6 +175,7 @@ export function buildTerrainMesh() {
         vec2 wp = vMapUv * vec2(${WORLD_W.toFixed(1)}, ${WORLD_H.toFixed(1)});
         float dn = 0.84 + 0.20 * vn(wp / 5.0) + 0.14 * vn(wp / 1.7) + 0.08 * vn(wp / 24.0);
         diffuseColor.rgb *= dn;`);
+    if (detail) detail.patch(sh);
   };
 
   // shared index buffer
@@ -227,6 +233,7 @@ export function buildTerrainMesh() {
   }
   group.userData.chunks = chunks;
   group.userData.texture = tex;
+  group.userData.detail = detail;
   return group;
 }
 

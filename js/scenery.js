@@ -4,6 +4,11 @@
 // world (js/world.js); no place names anywhere.
 
 import { buildSeamarks } from './seamarks.js';
+import { buildMoored } from './moored.js';
+import { buildHouses } from './houses.js';
+import { buildTraffic } from './traffic.js';
+import { buildGroundCover } from './groundcover.js';
+import { buildSand } from './sand.js';
 import * as THREE from 'three';
 import { RUNWAY, height, getWorld } from './terrain.js';
 import { buildRoads } from './roads.js';
@@ -646,14 +651,21 @@ export function buildScenery(scene) {
   const clouds = buildCloudField(scene, { sunDir: SUN_DIR, fogColor: FOG_COLOR, fogDensity: FOG_DENSITY });
   buildAirport(scene, w);
   const roads = buildRoads(scene, w);
-  const bstats = buildBuildings(scene, w);
+  const oldHouses = typeof document !== 'undefined' && /[?&]oldhouses\b/.test(location.search);       // ?oldhouses: the plain box houses, for comparison
+  const houses = oldHouses ? null : buildHouses(scene, w, { height });                                      // stepped white roofs, windows, shutters (js/houses.js)
+  const bstats = oldHouses ? buildBuildings(scene, w) : houses.stats;
+  // cars, vans, buses and scooters on the main roads, driving on the left (js/traffic.js; ?notraffic switches them off)
+  const traffic = typeof document !== 'undefined' && /[?&]notraffic\b/.test(location.search) ? null : buildTraffic(scene, roads.net);
   const trees = buildTrees(scene, w);
   buildLandmarks(scene, w);
   const marks = buildSeamarks(scene, w);
+  const moored = typeof document !== 'undefined' && /[?&]nomoored\b/.test(location.search) ? { update() {}, count: 0 } : buildMoored(scene, w);                                                    // boats on the mooring buoys (js/moored.js)
+  const cover = typeof document !== 'undefined' && !/[?&]nocover\b/.test(location.search) ? buildGroundCover(scene, w) : null;   // grass, flowers, shells, shrubs (js/groundcover.js)
+  const sand = typeof document !== 'undefined' && !/[?&]nocover\b/.test(location.search) ? buildSand(scene, w) : null;     // wind-blown beach sand (js/sand.js)
   const lights = buildLights(scene);
   return {
-    sun: lights.sun, hemi: lights.hemi, ocean, clouds, trees, roads, marks, stats: { buildings: bstats, trees: trees.total, palms: trees.palms, roads: roads.stats, sea: ocean.stats },
-    setQuality(Q, msaa) { clouds.setQuality(Q.clouds, msaa); },
+    sun: lights.sun, hemi: lights.hemi, ocean, clouds, trees, roads, traffic, marks, moored, houses, cover, sand, stats: { buildings: bstats, trees: trees.total, palms: trees.palms, roads: roads.stats, sea: ocean.stats },
+    setQuality(Q, msaa) { clouds.setQuality(Q.clouds, msaa); if (cover) cover.setQuality(Q); if (sand) sand.setQuality(Q); if (traffic) traffic.setQuality(Q); },
     update(t, dt, camPos, camera) {
       ocean.time = t;
       ocean.mesh.position.set(camPos.x, 0, camPos.z);
@@ -662,6 +674,17 @@ export function buildScenery(scene) {
       trees.update(camPos);
       roads.update(camPos);
       marks.update(t, camPos);
+      moored.update(t, camPos);
+      if (houses) {
+        const px = camera && typeof window !== 'undefined' ? 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(200, window.innerHeight * (window.devicePixelRatio || 1)) : 0.0008;
+        houses.update(t, camPos, px);
+      }
+      if (traffic) {
+        const px = camera && typeof window !== 'undefined' ? 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(200, window.innerHeight * (window.devicePixelRatio || 1)) : 0.0008;
+        traffic.update(dt, camPos, px);
+      }
+      if (cover) cover.update(t, dt, camPos, camera);
+      if (sand) sand.update(t, dt, camPos);
     },
   };
 }

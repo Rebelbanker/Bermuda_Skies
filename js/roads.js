@@ -153,7 +153,8 @@ export function buildRoads(scene, w) {
   const bridgeAcc = new Acc();            // fascia + parapets (normals computed, double sided)
   const piers = [];                       // [x, z, yTop, rotY, widthAcross]
   const lamps = [];                       // [x, y, z, faceRotY]
-  let stats = { ways: 0, km: 0, dashes: 0, bridges: 0, lamps: 0, skippedAirside: 0 };
+  const net = [];                         // main-road centre lines for the traffic (kinds 0-1: primary and secondary), airside stretches cut out
+  let stats = { ways: 0, km: 0, dashes: 0, bridges: 0, lamps: 0, skippedAirside: 0, net: 0 };
 
   let wayNo = 0;
   w.forEachRoad((kind, width, flags, p) => {
@@ -263,6 +264,24 @@ export function buildRoads(scene, w) {
           yLk[i] = landAt(X[i] + MX[i] * (hw + kw), Z[i] + MZ[i] * (hw + kw), gc) + LIFT_KERB + lift * 0.5;
           yRk[i] = landAt(X[i] - MX[i] * (hw + kw), Z[i] - MZ[i] * (hw + kw), gc) + LIFT_KERB + lift * 0.5;
         }
+      }
+    }
+
+    // ---- traffic network: the main roads only (South Road, Middle Road, North Shore Road ...), not the side streets ----
+    if (kind <= 1 && paved) {
+      for (let i0 = 0; i0 < m;) {
+        if (skip[i0]) { i0++; continue; }
+        let i1 = i0; while (i1 + 1 < m && !skip[i1 + 1]) i1++;
+        if (i1 > i0 && S[i1] - S[i0] > 25) {
+          const cnt = i1 - i0 + 1, o = { id: wayNo, kind, width, oneway: (flags & 2) !== 0, bridge: bridgeFlag, n: cnt, X: new Float64Array(cnt), Z: new Float64Array(cnt), S: new Float64Array(cnt), H0: new Float32Array(cnt), dH: new Float32Array(cnt) };
+          for (let q = 0; q < cnt; q++) {
+            const i = i0 + q;
+            o.X[q] = X[i]; o.Z[q] = Z[i]; o.S[q] = S[i] - S[i0];
+            o.H0[q] = (yL[i] + yR[i]) / 2; o.dH[q] = (yL[i] - yR[i]) / 2;       // yL is the +M side of the centre line
+          }
+          net.push(o); stats.net++;
+        }
+        i0 = i1 + 1;
       }
     }
 
@@ -463,6 +482,7 @@ export function buildRoads(scene, w) {
   return {
     active: true,
     stats,
+    net,
     update(cam) {
       const r = ROAD_DRAW_RANGE + 710;
       for (const t of tiles) {

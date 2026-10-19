@@ -4,7 +4,7 @@
   "description": "Browser-based 3D flight sim over a stylized Bermuda: Alpha Jet, BAC Lightning, ultralight and powered paraglider",
   "main": "index.js",
   "scripts": {
-    "test": "node test/flight.test.mjs && node test/lightning.test.mjs && node test/light.test.mjs && node test/aerobatics.test.mjs && node test/map.test.mjs && node test/water.test.mjs",
+    "test": "node test/flight.test.mjs && node test/lightning.test.mjs && node test/light.test.mjs && node test/aerobatics.test.mjs && node test/map.test.mjs && node test/water.test.mjs && node test/detail.test.mjs && node test/moored.test.mjs && node test/houses.test.mjs && node test/whales.test.mjs && node test/traffic.test.mjs",
     "start": "node server.js",
     "bake": "node tools/bake.mjs"
   },

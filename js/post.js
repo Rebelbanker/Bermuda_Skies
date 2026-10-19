@@ -14,9 +14,9 @@
 import * as THREE from 'three';
 
 export const PRESETS = {
-  high:   { dprCap: 2,   msaa: 4, bloomLevels: 5, bloom: 0.55, shadows: true,  shadowSize: 2048, clouds: 1.0, life: 1.0, particles: 1.0, glare: 1.0 },
-  medium: { dprCap: 1.5, msaa: 4, bloomLevels: 4, bloom: 0.45, shadows: true,  shadowSize: 1024, clouds: 0.75, life: 0.7, particles: 0.7, glare: 1.0 },
-  low:    { dprCap: 1,   msaa: 0, bloomLevels: 0, bloom: 0.0,  shadows: false, shadowSize: 512,  clouds: 0.45, life: 0.35, particles: 0.4, glare: 0.8 },
+  high:   { dprCap: 2,   msaa: 4, bloomLevels: 5, bloom: 0.55, shadows: true,  shadowSize: 2048, clouds: 1.0, life: 1.0, particles: 1.0, glare: 1.0, detail: 1.0 },
+  medium: { dprCap: 1.5, msaa: 4, bloomLevels: 4, bloom: 0.45, shadows: true,  shadowSize: 1024, clouds: 0.75, life: 0.7, particles: 0.7, glare: 1.0, detail: 0.8 },
+  low:    { dprCap: 1,   msaa: 0, bloomLevels: 0, bloom: 0.0,  shadows: false, shadowSize: 512,  clouds: 0.45, life: 0.35, particles: 0.4, glare: 0.8, detail: 0 },
 };
 export const PRESET_ORDER = ['high', 'medium', 'low'];
 
