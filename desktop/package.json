@@ -4,17 +4,54 @@
   "version": "1.0.0",
   "scripts": {
     "stage": "node stage.mjs",
-    "dist": "node stage.mjs && electron-builder --win portable --x64"
+    "win-x64": "node stage.mjs && electron-builder --win portable --x64",
+    "win-arm64": "electron-builder --win portable --arm64",
+    "mac-arm64": "electron-builder --mac zip --arm64"
   },
   "build": {
     "appId": "bm.bermudaskies.game",
     "productName": "Bermuda Skies",
-    "directories": { "app": "app", "output": "dist" },
+    "directories": {
+      "app": "app",
+      "output": "dist"
+    },
     "asar": true,
     "compression": "maximum",
-    "win": { "target": [{ "target": "portable", "arch": ["x64"] }], "icon": "icon.ico", "signAndEditExecutable": false },
-    "portable": { "artifactName": "Bermuda-Skies.exe" },
-    "files": ["**/*"]
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "Bermuda-Skies-Windows-${arch}.exe"
+    },
+    "files": [
+      "**/*"
+    ],
+    "mac": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "icon.icns",
+      "category": "public.app-category.simulation-games",
+      "identity": null,
+      "artifactName": "Bermuda-Skies-Mac-AppleSilicon.zip"
+    }
   },
-  "devDependencies": { "electron": "^33.0.0", "electron-builder": "^25.1.8" }
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  }
 }

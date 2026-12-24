@@ -7,6 +7,7 @@ import { createJet } from '../js/jet.js';
 import { createLightning } from '../js/lightning.js';
 import { createUltralight } from '../js/ultralight.js';
 import { createParaglider } from '../js/paraglider.js';
+import { createGoose, createClipper } from '../js/seaplanes.js';
 import { toonifyAircraft, outlineUniforms } from '../js/look.js';
 const W = innerWidth, H = innerHeight;
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -21,14 +22,18 @@ const cache = {};
 function get(name) {
   if (cache[name]) return cache[name];
   const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 432;
-  const v = name === 'jet' ? createJet({ gaugeCanvas: canvas }) : name === 'lightning' ? createLightning({ gaugeCanvas: canvas }) : name === 'ultralight' ? createUltralight({ gaugeCanvas: canvas }) : createParaglider();
+  const sea = name === 'goose' || name === 'clipper';
+  const v = name === 'goose' ? createGoose({ gaugeCanvas: canvas }) : name === 'clipper' ? createClipper({ gaugeCanvas: canvas }) : name === 'jet' ? createJet({ gaugeCanvas: canvas }) : name === 'lightning' ? createLightning({ gaugeCanvas: canvas }) : name === 'ultralight' ? createUltralight({ gaugeCanvas: canvas }) : createParaglider();
   const inCockpit = (m) => { for (let o = m.parent; o; o = o.parent) if (o === v.cockpitGroup) return true; return false; };
-  toonifyAircraft(v.root, { skip: inCockpit, keep: (m) => !!m.geometry.attributes.color, shareHull: (m) => !!m.geometry.attributes.color });
+  toonifyAircraft(v.root, { skip: inCockpit, keep: (m) => !!m.geometry.attributes.color, shareHull: (m) => !!m.geometry.attributes.color, waterClip: sea });
   v.root.visible = false; scene.add(v.root); cache[name] = v; return v;
 }
 window.show = (name, o = {}) => {
   for (const k in cache) cache[k].root.visible = false;
   const v = get(name); v.root.visible = true;
+  const sea = name === 'goose' || name === 'clipper';
+  ground.position.y = sea ? 0 : -1.6; ground.material.color.set(sea ? 0x2a7fa8 : 0x5f8f4d);
+  v.root.position.y = o.rootY ?? 0;
   v.bodyGroup.visible = true; v.cockpitGroup.visible = false;
   if (v.setGearT) v.setGearT(o.gear ?? 0);
   if (v.setSurfaces && o.surf) v.setSurfaces(o.surf);

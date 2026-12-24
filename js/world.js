@@ -4,8 +4,43 @@
 
 import { CLS, fillEvenOdd } from '../tools/bake-lib.mjs';
 export { CLS };
+import { INTO_WIND_DEG } from './wind.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+/**
+ * Distance from the sea, in 6 m cells, for every land cell within `maxD` cells of it: 1 = touching the water, `maxD` = the
+ * farthest band, `maxD + 1` = further inland, 0 on the sea. Pure (takes anything with .L and .cls); unit-tested.
+ */
+export function coastDistance(w, maxD = 6) {
+  const L = w.L, W = L.w, H = L.h, N = W * H, cls = w.cls, out = new Uint8Array(N), cap = Math.min(maxD + 1, 255);
+  // city-block distance to the nearest sea cell by a two-pass transform (exact for 4-connectivity, O(N) for any band width)
+  for (let k = 0; k < N; k++) out[k] = cls[k] === CLS.SEA ? 0 : cap;
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const k = j * W + i;
+    if (out[k] === 0) continue;
+    let v = out[k];
+    if (i > 0 && out[k - 1] + 1 < v) v = out[k - 1] + 1;
+    if (j > 0 && out[k - W] + 1 < v) v = out[k - W] + 1;
+    out[k] = v;
+  }
+  for (let j = H - 1; j >= 0; j--) for (let i = W - 1; i >= 0; i--) {
+    const k = j * W + i;
+    if (out[k] === 0) continue;
+    let v = out[k];
+    if (i < W - 1 && out[k + 1] + 1 < v) v = out[k + 1] + 1;
+    if (j < H - 1 && out[k + W] + 1 < v) v = out[k + W] + 1;
+    out[k] = v;
+  }
+  return out;
+}
+// Slope of the shore (metres of height per metre inland) by land cover: beaches shelve gently, everything else is a low bank
+// or a rock shelf. Man-made waterfronts (urban, pavement, airfield: sea walls, quays, the Dockyard) keep their built height.
+const SHORE_SLOPE = [];
+SHORE_SLOPE[CLS.BEACH] = 0.085;
+SHORE_SLOPE[CLS.ROCK] = 0.45;
+for (const c of [CLS.LAND, CLS.WOOD, CLS.SCRUB, CLS.GRASS, CLS.FARM, CLS.WET, CLS.GOLF]) SHORE_SLOPE[c] = 0.30;
+export const SHORE_BAND = 60;                 // cells (360 m): the shore profile reaches 108 m of height by then, above any hill, so it never clips the interior
 
 export class World {
   constructor(meta, layers) {
@@ -73,9 +108,30 @@ export class World {
     const a = at(i0, j0), bb = at(i0 + 1, j0), c = at(i0, j0 + 1), d = at(i0 + 1, j0 + 1);
     return (a * (1 - tx) + bb * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
   }
-  /** Surface height used by physics: land >= 0.6 m, sea = -depth (<= -2 m). */
+  /**
+   * Land height with a natural shore: within ~36 m of the sea the ground is capped by a profile that falls to exactly sea level
+   * at the waterline (a pink-sand beach shelves at about 5 degrees, a rock shelf rises steeply), instead of standing 0.6 m
+   * proud of the water as a ledge. Sea cells are 0. Built-up waterfronts keep their height.
+   */
+  shoreHeight(x, z) {
+    const L = this.L, h = this.landHeight(x, z);
+    const fx = (x - L.xmin) / L.res - 0.5, fz = (z - L.zmin) / L.res - 0.5;
+    const i0 = Math.floor(fx), j0 = Math.floor(fz);
+    const c = this.classAt(x, z);
+    if (c === CLS.SEA) return 0;
+    const slope = SHORE_SLOPE[c];
+    if (slope === undefined) return Math.max(h, 0.6);                     // urban / pavement / airfield
+    const cd = this._coast || (this._coast = coastDistance(this, SHORE_BAND));
+    const tx = fx - i0, tz = fz - j0, W = L.w;
+    const at = (i, j) => (i < 0 || j < 0 || i >= W || j >= L.h) ? SHORE_BAND + 1 : cd[j * W + i];
+    const a = at(i0, j0), b = at(i0 + 1, j0), cc = at(i0, j0 + 1), d = at(i0 + 1, j0 + 1);
+    const F = (a * (1 - tx) + b * tx) * (1 - tz) + (cc * (1 - tx) + d * tx) * tz;        // ~distance from the sea in cells (0 at the coast, rises inland)
+    const s = Math.max(0, (F - 0.5) * L.res);
+    return Math.max(Math.min(h, slope * s), 0);
+  }
+  /** Surface height used by physics: land follows the shore profile (0 at the waterline), sea = -depth (<= -2 m). */
   height(x, z) {
-    if (this.classAt(x, z) !== CLS.SEA) return Math.max(this.landHeight(x, z), 0.6);
+    if (this.classAt(x, z) !== CLS.SEA) return Math.max(this.shoreHeight(x, z), 0);
     return -Math.max(this.depthAt(x, z), 2);
   }
 
@@ -164,7 +220,8 @@ export class World {
         // and no sea straight ahead for the first 120 m (don't launch out to sea on foot)
         let ahead = 0;
         for (let d = 63; d <= 120; d += 6) if (this.classAt(x + dx * d, z + dz * d) === SEA) { ahead = 1; break; }
-        const score = clear + sea * 40 - ahead * 25 - this.landHeight(x, z);
+        // launch and land into the wind: the run that points most nearly into it wins
+        const score = clear + sea * 40 - ahead * 25 - this.landHeight(x, z) + 150 * Math.cos((a - INTO_WIND_DEG) * Math.PI / 180);
         if (!best || score > best.score) best = { x, z, headingDeg: a, clear, score };
       }
     }

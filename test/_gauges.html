@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><body style="margin:0;background:#555">
+<canvas id="a" width="768" height="864"></canvas><canvas id="b" width="1024" height="560"></canvas><canvas id="c" width="1024" height="694"></canvas><canvas id="d" width="420" height="260"></canvas>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js"}}</script>
+<script type="module">
+import { sixPack, engineBank, EngineSim, varioBrick } from '../js/gauges.js';
+const S = { speedKt: 118, altFt: 2345, heading: 314, pitchDeg: 6, rollDeg: -12, vsiFpm: 350, turn: 0.03, slip: 0.3 };
+const cfg = { asi: { max: 200, step: 20, vs0: 55, vs1: 62, vfe: 95, vno: 135, vne: 165 }, vsiMax: 2000, tach: { max: 3000, step: 500, green0: 1100, green1: 2100, red: 2300 }, map: { max: 50, green0: 22, green1: 40 }, cht: { green1: 232 } };
+sixPack(document.getElementById('a').getContext('2d'), 768, 864, S, cfg, 2, 3, ['adi','asi','dg','alt','tc','vsi']);
+const e = new EngineSim(4); for (let i=0;i<600;i++) e.step(0.7, 1/60, 40, false);
+engineBank(document.getElementById('b').getContext('2d'), 1024, 560, e, cfg);
+sixPack(document.getElementById('c').getContext('2d'), 1024, 694, S, cfg, 3, 2);
+varioBrick(document.getElementById('d').getContext('2d'), 420, 260, { speedKt: 23, altFt: 481, vsiFpm: -120 });
+document.title = 'done';
+</script>

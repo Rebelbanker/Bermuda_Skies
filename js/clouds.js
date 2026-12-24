@@ -8,6 +8,7 @@
 // puffs dissolve when you get close, so flying through a cloud never shows a clipped quad.
 
 import * as THREE from 'three';
+import { WIND } from './wind.js';
 
 function mulberry32(seed) {
   return function () {
@@ -144,7 +145,7 @@ export function buildCloudField(scene, { sunDir, fogColor, fogDensity, count = 8
   geo.instanceCount = total;
 
   const uniforms = {
-    camPos: { value: new THREE.Vector3() }, time: { value: 0 }, wind: { value: new THREE.Vector2(3.4, 1.1) },
+    camPos: { value: new THREE.Vector3() }, time: { value: 0 }, wind: { value: new THREE.Vector2(WIND.x * 2.2, WIND.z * 2.2) },
     wrapR: { value: R }, nearFade: { value: 120 },
     sunV: { value: new THREE.Vector3() }, upV: { value: new THREE.Vector3(0, 1, 0) },
     sunCol: { value: new THREE.Color(1.10, 1.05, 0.95) }, shadeCol: { value: new THREE.Color(0.40, 0.50, 0.70) },

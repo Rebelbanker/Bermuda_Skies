@@ -11,6 +11,8 @@
 // the ground when standing. The canopy's own origin is the top of its arc.
 
 import * as THREE from 'three';
+import { displayReferred } from './post.js';
+import { varioBrick } from './gauges.js';
 import { PPG_R, PPG_ARC, PPG_CHORD, PPG_TIP_CHORD } from './airframes.js';
 import { qRotateInv } from './math3d.js';
 
@@ -235,8 +237,37 @@ export function createParaglider() {
   P.add(chest);
 
   // arms up to the brake toggles
-  const armL = makeBar(0.045, suit, 6), armR = makeBar(0.045, suit, 6);
-  P.add(armL, armR);
+  const armL = makeBar(0.045, suit, 6), armR = makeBar(0.045, suit, 6);          // upper arms (shoulder to elbow)
+  const foreL = makeBar(0.026, suit, 6), foreR = makeBar(0.026, suit, 6);          // forearms (elbow to fist)
+  P.add(armL, armR, foreL, foreR);
+  const gloveMat = mat(0x24282e, 0.05, 0.8), toggleMat = mat(0xff5a2a, 0.1, 0.5), cordMat = new THREE.MeshBasicMaterial({ color: 0x2c3036 });
+  const fists = [], toggles = [], cords = [];
+  for (let i = 0; i < 2; i++) {
+    const fist = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), gloveMat);
+    const tog = makeBar(0.013, toggleMat, 6);                                     // the brake toggle hanging from the fist
+    const cord = makeBar(0.006, cordMat, 3);                                      // the brake line up to the riser
+    P.add(fist, tog, cord);
+    fists.push(fist); toggles.push(tog); cords.push(cord);
+  }
+
+  // chest vario / GPS on a short stalk off the reserve container: ALT, SPEED, VS (js/gauges.js)
+  const varioCanvas = document.createElement('canvas');
+  varioCanvas.width = 384; varioCanvas.height = 256;
+  const varioTex = new THREE.CanvasTexture(varioCanvas);
+  varioTex.colorSpace = THREE.SRGBColorSpace;
+  const vario = new THREE.Group();
+  vario.position.set(0, 0.73, -0.5);
+  vario.rotation.x = -0.4;
+  vario.scale.setScalar(0.88);
+  vario.add(new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.115, 0.03), mat(0x23272d, 0.3, 0.6)));
+  const varioFace = new THREE.Mesh(new THREE.PlaneGeometry(0.155, 0.103), displayReferred(new THREE.MeshBasicMaterial({ map: varioTex })));
+  varioFace.position.z = 0.0165;
+  vario.add(varioFace);
+  P.add(vario);
+  const stalk = makeBar(0.011, frameMat, 5);
+  setBar(stalk, new THREE.Vector3(0, 0.47, -0.1), new THREE.Vector3(0, 0.7, -0.49));
+  P.add(stalk);
+  let varioSince = 1, inCockpit = false;
   // legs: thigh + shin per side (posed each frame: seated in flight, standing / running on the ground)
   const legs = [];
   for (const s of [-1, 1]) {
@@ -413,9 +444,23 @@ export function createParaglider() {
 
     // arms reach up to the risers; the hands come down with the brake toggles
     for (const [i, arm] of [armL, armR].entries()) {
-      const brake = i === 0 ? w.brakeL : w.brakeR;
-      const hand = tmpB.set((i === 0 ? -1 : 1) * 0.32, 1.08 - brake * 0.55, -0.08 + brake * 0.08);
-      setBar(arm, shoulder[i], hand);
+      const brake = i === 0 ? w.brakeL : w.brakeR, sd = i === 0 ? -1 : 1;
+      const hand = tmpB.set(sd * 0.26, 0.78 - brake * 0.3, -0.62 + brake * 0.25);          // hands up in front of the face; brakes pull them down and back
+      const elbow = tmpA.set(sd * 0.3, 0.42, -0.06 + brake * 0.04);
+      setBar(arm, shoulder[i], elbow);
+      setBar(i === 0 ? foreL : foreR, elbow, hand);
+      fists[i].position.copy(hand);
+      const tp = tmpC.set(hand.x, hand.y - 0.1, hand.z + 0.02);
+      setBar(toggles[i], hand, tp);
+      setBar(cords[i], hand, riserTopLocal[i]);
+    }
+    if (inCockpit) {                                                       // vario: ~10 Hz, only when you can read it
+      varioSince += dt;
+      if (varioSince > 0.1) {
+        varioSince = 0;
+        varioBrick(varioCanvas.getContext('2d'), 384, 256, { altFt: (s.pos ? s.pos.y : 0) * 3.28084, speedKt: (s.speed || 0) * 1.94384, vsiFpm: (s.vsi || 0) * 196.85, throttle: s.throttle || 0 });
+        varioTex.needsUpdate = true;
+      }
     }
 
     // risers and lines (riser tops in harness coordinates -> body; line ends on the canopy -> body)
@@ -442,6 +487,7 @@ export function createParaglider() {
   let hideHead = false;
   function applyView(view) {
     hideHead = view === 'cockpit' || view === 'hud';
+    inCockpit = view === 'cockpit';
     headGroup.visible = !hideHead;
     bodyGroup.visible = true;
     cockpitGroup.visible = false;

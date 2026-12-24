@@ -26,22 +26,54 @@ export const outlineUniforms = {
   color: { value: new THREE.Color(0.035, 0.05, 0.09) },
 };
 
-const outlineMat = new THREE.ShaderMaterial({
-  uniforms: outlineUniforms,
-  side: THREE.BackSide,
-  vertexShader: /* glsl */`
-    uniform float pxWorld; uniform float px;
-    void main() {
-      vec4 mv = modelViewMatrix * vec4(position, 1.0);
-      float d = max(length(mv.xyz), 0.5);
-      float thick = clamp(d * pxWorld * px, 0.006, 0.35);
-      mv.xyz += normalize(normalMatrix * normal) * thick;
-      gl_Position = projectionMatrix * mv;
-    }`,
-  fragmentShader: /* glsl */`
-    uniform vec3 color;
-    void main() { gl_FragColor = vec4(color, 1.0); }`,
-});
+function makeOutlineMat(clip) {
+  return new THREE.ShaderMaterial({
+    uniforms: outlineUniforms,
+    side: THREE.BackSide,
+    defines: clip ? { WCLIP: '' } : {},
+    vertexShader: /* glsl */`
+      uniform float pxWorld; uniform float px;
+      #ifdef WCLIP
+      varying float vWY;
+      #endif
+      void main() {
+        #ifdef WCLIP
+        vWY = (modelMatrix * vec4(position, 1.0)).y;
+        #endif
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        float d = max(length(mv.xyz), 0.5);
+        float thick = clamp(d * pxWorld * px, 0.006, 0.35);
+        mv.xyz += normalize(normalMatrix * normal) * thick;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */`
+      uniform vec3 color;
+      #ifdef WCLIP
+      varying float vWY;
+      #endif
+      void main() {
+        #ifdef WCLIP
+        if (vWY < 0.0) discard;
+        #endif
+        gl_FragColor = vec4(color, 1.0);
+      }`,
+  });
+}
+const outlineMat = makeOutlineMat(false);
+const outlineMatClip = makeOutlineMat(true);
+
+// seaplanes sit IN the water; the ocean never writes depth, so the part of the hull below the sea level is simply
+// not drawn (world y < 0): a clean waterline at any pitch and roll
+function waterClip(mat) {
+  if (!mat || mat.userData.wclip) return;
+  mat.userData.wclip = true;
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'varying float vWY;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWY = (modelMatrix * vec4(transformed, 1.0)).y;');
+    sh.fragmentShader = 'varying float vWY;\n' + sh.fragmentShader.replace('void main() {', 'void main() {\n if (vWY < 0.0) discard;');
+  };
+  mat.customProgramCacheKey = () => 'wclip';
+  mat.needsUpdate = true;
+}
 
 // smooth-normal copy of a geometry, so the hull does not split open at hard edges (extruded wings, boxes)
 function hullGeometry(src) {
@@ -60,7 +92,7 @@ function hullGeometry(src) {
  *                         skip: (mesh)=>bool  leave the mesh completely alone (cockpit interior) }
  */
 export function toonifyAircraft(root, opts = {}) {
-  const { toon = true, outline = true, keep = () => false, shareHull = () => false, skip = () => false } = opts;
+  const { toon = true, outline = true, keep = () => false, shareHull = () => false, skip = () => false, waterClip: wclip = false } = opts;
   const meshes = [];
   root.traverse((o) => { if (o.isMesh) meshes.push(o); });
   const hulls = [];
@@ -78,13 +110,14 @@ export function toonifyAircraft(root, opts = {}) {
       m.material = t;
       mat.dispose();
     }
+    if (wclip) waterClip(m.material);
     m.castShadow = true;
     // outline only solid parts (not the canopy glass, the propeller blur disc, nav-light spheres or tiny details)
     const solid = visible && (m.material.isMeshToonMaterial || m.material.isMeshStandardMaterial);
-    if (outline && solid) {
+    if (outline && solid && !m.userData.noOutline) {
       m.geometry.computeBoundingSphere();
       if (m.geometry.boundingSphere.radius * Math.max(m.scale.x, m.scale.y, m.scale.z) < 0.04) continue;
-      const hull = new THREE.Mesh(shareHull(m) ? m.geometry : hullGeometry(m.geometry), outlineMat);
+      const hull = new THREE.Mesh(shareHull(m) ? m.geometry : hullGeometry(m.geometry), wclip ? outlineMatClip : outlineMat);
       hull.userData.isHull = true;
       hull.castShadow = false;
       hull.renderOrder = m.renderOrder;

@@ -16,9 +16,13 @@ const GAME_KEYS = new Set([
   // simulation
   'Escape', 'KeyT', 'KeyR', 'KeyM',
   // views + zoom
-  'F1', 'F2', 'F3', 'F5', 'F6', 'KeyV', 'KeyZ', 'KeyX',
+  'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'KeyV', 'KeyC', 'KeyZ', 'KeyX',
+  // the same views on the number row (a Mac's F-keys are media keys unless Fn is held) and back to the default chase view
+  'Digit0', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Backspace',
   // HUD + help   (Alt+Q quit reuses KeyQ)
-  'KeyH', 'KeyD', 'Slash',
+  'KeyH', 'KeyD', 'KeyY', 'Slash',
+  // graphics quality (K) and the performance readout (` and SHIFT+`)
+  'KeyK', 'Backquote',
 ]);
 
 export class Input {

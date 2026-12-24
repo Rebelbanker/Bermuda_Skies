@@ -144,6 +144,44 @@ try {
   await tap('F5'); await advance(0.5);
   expect((await flight()).view === 'chase', 'F5 chase view');
 
+  // views from the number row (a Mac's F-keys are media keys), 0 = back to the default chase view, C steps on, F4 / 4 = flyby
+  for (const [k, v] of [['Digit1', 'cockpit'], ['Digit2', 'hud'], ['Digit3', 'rear'], ['Digit6', 'side'], ['Digit5', 'chase'], ['Digit4', 'flyby']]) {
+    await tap(k); await advance(0.3);
+    expect((await flight()).view === v, `${k} -> ${v} view`);
+  }
+  await tap('Digit0'); await advance(0.3);
+  expect((await flight()).view === 'chase', '0 goes back to the default chase view (from flyby)');
+  await tap('Digit3'); await advance(0.3); await tap('Backspace'); await advance(0.3);
+  expect((await flight()).view === 'chase', 'Backspace goes back to the default chase view (from rear)');
+  const cyc = [];
+  for (let i = 0; i < 6; i++) { await tap('KeyC'); await advance(0.2); cyc.push((await flight()).view); }
+  expect(cyc.join() === 'side,rear,flyby,cockpit,hud,chase', `C steps through the views (${cyc.join(' ')})`);
+  // flyby: the camera stays put in the world, watches the aircraft go by, then hops ahead of it again
+  await tap('F4'); await advance(0.2);
+  const fb = [];
+  for (let i = 0; i < 60; i++) {
+    await advance(0.5);
+    fb.push(await page.evaluate(() => {
+      const b = window.__bs, s = b.model.state, c = b.camera, p = s.vpos;
+      const d = { x: p.x - c.position.x, y: p.y - c.position.y, z: p.z - c.position.z }, L = Math.hypot(d.x, d.y, d.z);
+      const fw = { x: 0, y: 0, z: -1 }; const e = c.quaternion; // camera forward in world
+      const vx = fw.x, vy = fw.y, vz = fw.z, qx = e.x, qy = e.y, qz = e.z, qw = e.w;
+      const tx = 2 * (qy * vz - qz * vy), ty = 2 * (qz * vx - qx * vz), tz = 2 * (qx * vy - qy * vx);
+      const f = { x: vx + qw * tx + (qy * tz - qz * ty), y: vy + qw * ty + (qz * tx - qx * tz), z: vz + qw * tz + (qx * ty - qy * tx) };
+      return { x: c.position.x, y: c.position.y, z: c.position.z, dist: L, aim: (f.x * d.x + f.y * d.y + f.z * d.z) / L, view: b.view, kt: s.speed * 1.944 };
+    }));
+  }
+  const still = fb.filter((a, i) => i && Math.hypot(a.x - fb[i - 1].x, a.z - fb[i - 1].z) < 0.01).length;
+  const hops = fb.filter((a, i) => i && Math.hypot(a.x - fb[i - 1].x, a.z - fb[i - 1].z) > 20).length;
+  const aimMin = Math.min(...fb.map((a) => a.aim)), maxD = Math.max(...fb.map((a) => a.dist)), minY = Math.min(...fb.map((a) => a.y));
+  expect(fb.every((a) => a.view === 'flyby'), 'flyby view holds');
+  expect(aimMin > 0.995, `flyby: the camera keeps the aircraft in the middle of the screen (worst ${aimMin.toFixed(4)})`);
+  expect(still >= 20, `flyby: the camera stays put while the aircraft goes by (${still} of ${fb.length - 1} samples still)`);
+  expect(hops >= 1 && maxD < 3000, `flyby: the camera hops ahead again after the aircraft has passed (${hops} hops, farthest ${maxD.toFixed(0)} m)`);
+  expect(minY > 0.5, `flyby: the camera stays above the ground and sea (lowest ${minY.toFixed(1)} m)`);
+  await tap('Digit0'); await advance(0.3);
+  expect((await flight()).view === 'chase', '0 back to the default chase view after the flyby');
+
   // pause + resume
   await tap('Escape'); await advance(0.1);
   expect(await page.locator('#pause').isVisible(), 'ESC pauses');
@@ -161,7 +199,7 @@ try {
   const quit = async () => { await page.keyboard.down('Alt'); await page.keyboard.press('KeyQ'); await page.keyboard.up('Alt'); await advance(0.2); };
   await quit();
   expect(await page.locator('#menu').isVisible(), 'ALT+Q back to the menu');
-  expect((await page.locator('.ac-card').count()) === 4, 'menu: four aircraft cards');
+  expect((await page.locator('.ac-card').count()) === 6, 'menu: six aircraft cards');
   await page.click('[data-aircraft="lightning"]'); await advance(0.2);
   expect((await flight()).aircraft === 'lightning', 'menu: Lightning selected');
   expect((await page.textContent('#btnAir')).includes('370'), 'menu: start buttons relabelled for the Lightning');
@@ -245,6 +283,47 @@ try {
   await shot('11-paraglider-pilot');
   await tap('F6'); await advance(0.8);
   await shot('12-paraglider-side');
+
+  // ================= SEAPLANES =================
+  await quit();
+  await page.click('[data-aircraft="goose"]'); await advance(0.2);
+  expect((await flight()).aircraft === 'goose', 'menu: Goose selected');
+  await page.click('#btnRunway'); await advance(1.0);
+  f = await flight();
+  expect(f.onGround && !f.crashed && !f.gearDown, 'Goose: afloat on the Great Sound, wheels up');
+  await tap('Equal', ['Shift']);
+  let lift = false;
+  for (let i = 0; i < 40; i++) {
+    await advance(0.5); f = await flight();
+    if (f.kt > 30 && f.kt < 50) await page.keyboard.down('ArrowDown'); else await page.keyboard.up('ArrowDown');
+    if (!f.onGround) { lift = true; break; }
+  }
+  await page.keyboard.up('ArrowDown');
+  expect(lift && !f.crashed, `Goose: takes off from the water (${f.kt.toFixed(0)} kt)`);
+  await advance(10); f = await flight();
+  expect(!f.onGround && !f.crashed && f.ft > 60, `Goose: climbs out (${f.ft.toFixed(0)} ft)`);
+  await shot('13-goose-climb');
+  // the Clipper: no wheels, G and B just say so; take-off from Darrell's Island
+  await quit();
+  await page.click('[data-aircraft="clipper"]'); await advance(0.2);
+  expect((await flight()).aircraft === 'clipper', 'menu: Clipper selected');
+  await page.click('#btnRunway'); await advance(1.0);
+  f = await flight();
+  expect(f.onGround && !f.crashed, 'Clipper: afloat off Darrell\'s Island');
+  await tap('Equal', ['Shift']);
+  lift = false;
+  for (let i = 0; i < 120; i++) {
+    await advance(0.5); f = await flight();
+    if (f.kt > 58 && f.pitch < 8) await page.keyboard.down('ArrowDown'); else await page.keyboard.up('ArrowDown');
+    if (!f.onGround) { lift = true; break; }
+  }
+  await page.keyboard.up('ArrowDown');
+  expect(lift && !f.crashed, `Clipper: takes off from the water (${f.kt.toFixed(0)} kt)`);
+  await advance(10); f = await flight();
+  expect(!f.onGround && !f.crashed && f.ft > 40, `Clipper: climbs out (${f.ft.toFixed(0)} ft)`);
+  await shot('14-clipper-climb');
+  await tap('KeyG'); await advance(0.3);
+  expect(!(await flight()).crashed, 'Clipper: G is harmless (no wheels)');
 } catch (e) {
   console.error('SMOKE FAIL:', e.message);
   await shot('error');

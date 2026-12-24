@@ -280,6 +280,104 @@ export const ULTRALIGHT = {
 };
 
 // =============================================================================================
+// GRUMMAN G-21A GOOSE — the twin-radial amphibian. 3,400 kg, 35 m² high wing, two 450 hp Wasp Juniors, a boat hull
+// with retractable wheels and fixed wing-tip floats. Stall ~55 kt (flaps out), lifts off the water near 65 kt,
+// cruises ~135 kt, tops out ~165 kt. Gear UP for the water, gear DOWN for the runway: wheels in the water flip it.
+// Model frame: origin on the hull keel at the main step, +X right, +Y up, −Z forward (bow at z −6.3).
+// =============================================================================================
+export const GOOSE = {
+  id: 'goose', kind: 'seaplane', name: 'Grumman Goose',
+  mass: 3400,
+  inertia: { x: 24000, y: 42000, z: 32000 },          // pitch, yaw, roll (kg·m²)
+  cg: [0, 1.45, -1.9],
+  span: 14.9,
+  downwash: 0.11,
+  flaps: 'auto', flapSpeed: [30, 40], flapRate: 0.5, flapTrim: 0.10,    // flaps stay out for the water run and the lift-off, then come in with speed: starting at ~58 kt, all in by ~78 kt (no flap lever). Level-flight tests: AoA stays under ~9.5 deg (stall warning 10.5, stall 12.5)
+  airbrake: false,
+  amphibian: true,
+  vTakeoffTrim: 27,
+  vCruise: 68,
+  vSpinMax: 50,
+  groundPitch: 0.03,
+  steerFade: [5, 16], steerWithRoll: 0.5,
+  airfoils: {
+    wing: { a: 4.6, a0: -2.4 * D, aStall: 15.5 * D, aStallNeg: 11 * D, stallWidth: 2.4 * D, cn90: 1.75, cd0: 0.012, e: 0.78, ar: 6.35,
+      cm0: -0.07, clCap: 2.6, tauSep: 0.8, tauAtt: 4, cpShift: 0.07, flapStall: 0.2,
+      cnTable: [[0, 0], [8, 0.75], [15, 1.3], [19, 1.15], [25, 1.1], [32, 1.12], [40, 1.2], [50, 1.3], [60, 1.4], [75, 1.55], [90, 1.6]] },
+    tail: { a: 3.3, a0: 0, aStall: 16 * D, stallWidth: 3 * D, cn90: 1.6, cd0: 0.010, e: 0.8, ar: 3.6, cm0: 0, clCap: 2.4, tauSep: 0.8, tauAtt: 4, cpShift: 0.1, cnK: 0.3 },
+    fin: { a: 2.5, a0: 0, aStall: 20 * D, stallWidth: 4 * D, cn90: 1.5, cd0: 0.010, e: 0.8, ar: 1.7, cm0: 0, clCap: 2.4, tauSep: 0.8, tauAtt: 4, cpShift: 0.1, cnK: 0.3 },
+  },
+  surfaces: [
+    ...wingStrips({
+      name: 'wing', y: 2.5, x0: 0.9, x1: 7.45, cRoot: 2.95, cTip: 1.75, zLERoot: -3.0, zLETip: -3.0, n: 4,
+      airfoil: 'wing', dihedral: 3 * D, incRoot: 2.5 * D, incTip: 1.0 * D,
+      controls: (i, side) => [
+        ...(i >= 2 ? [{ ctl: 'a', gain: -side * 0.15, drag: 0.03 }] : []),
+        ...(i <= 1 ? [{ ctl: 'flap', gain: 0.30, drag: 0.05, cm: -0.25 }] : []),
+      ],
+    }),
+    ...['R', 'L'].map((sd, k) => ({
+      name: `htail${sd}`, kind: 'tail', side: k ? -1 : 1, pos: [(k ? -1 : 1) * 1.7, 2.35, 4.45], area: 3.5, chord: 1.35,
+      airfoil: 'tail', downwash: true, eta: 0.92, slip: 0.3, blank: { a1: 0.3, a2: 0.7, depth: 0.5 },
+      controls: [{ ctl: 'e', gain: -0.42, drag: 0.03 }],
+    })),
+    { name: 'fin', kind: 'fin', side: 1, vertical: true, pos: [0, 3.1, 4.85], area: 5.0, chord: 2.1, airfoil: 'fin', eta: 0.92, slip: 0.3,
+      blank: { a1: 0.35, a2: 0.8, depth: 0.5 }, controls: [{ ctl: 'r', gain: -0.22, drag: 0.03 }] },
+  ],
+  body: [
+    { name: 'hull', pos: [0, 1.0, -1.6], cda: [5.5, 6.5, 0.42] },
+    { name: 'tail cone', pos: [0, 1.6, 3.4], cda: [3.0, 2.5, 0.06] },
+  ],
+  extraDrag: [
+    { when: 'always', pos: [0, 2.0, -3.4], cda: 0.30 },        // two radial engines, cowls, nacelles
+    { when: 'always', pos: [0, 1.2, -2.0], cda: 0.18 },        // wing-tip floats, struts, bits
+    { when: 'gear', pos: [0, 0.2, -1.5], cda: 0.38 },          // wheels down
+  ],
+  spinModel: { k: 0.6, wEq: 0.5, alpha: [[13, 0], [19, 0.5], [26, 1], [45, 1], [60, 0.3], [75, 0]] },
+  engine: { type: 'prop', power: 480000, staticThrust: 17500, spool: 0.4, pos: [0, 2.45, -3.7], dir: [0, 0, -1], diskArea: 4.2 },
+  leverRate: 2.0,
+  contacts: [
+    // ---- retractable wheels (gear DOWN for the runway only) ----
+    { name: 'mainR', type: 'wheel', pos: [1.85, -0.9, -1.45], k: 90000, c: 6500, travel: 0.3, roll: 0.025, side: 0.8, brake: 0.5, retract: true },
+    { name: 'mainL', type: 'wheel', pos: [-1.85, -0.9, -1.45], k: 90000, c: 6500, travel: 0.3, roll: 0.025, side: 0.8, brake: 0.5, retract: true },
+    { name: 'tailwheel', type: 'wheel', pos: [0, -0.45, 3.9], k: 50000, c: 3500, travel: 0.25, roll: 0.03, side: 0.6, steer: 0.6, retract: true },
+    // ---- the hull on the water (waterplane areas per point, m²) ----
+    { name: 'bow', type: 'hull', pos: [0, 0.55, -6.0], A: 1.0, dMax: 0.5, drag: 0.8, side: 0.7 },
+    { name: 'fwdR', type: 'hull', pos: [0.8, 0.12, -4.0], A: 1.6, dMax: 0.7, cp: 2.2 },
+    { name: 'fwdL', type: 'hull', pos: [-0.8, 0.12, -4.0], A: 1.6, dMax: 0.7, cp: 2.2 },
+    { name: 'midR', type: 'hull', pos: [0.85, 0.0, -2.1], A: 1.5, dMax: 0.8 },
+    { name: 'midL', type: 'hull', pos: [-0.85, 0.0, -2.1], A: 1.5, dMax: 0.8 },
+    { name: 'stepR', type: 'hull', pos: [0.85, 0.0, -0.4], A: 1.4, dMax: 0.8, cp: 4.5 },
+    { name: 'stepL', type: 'hull', pos: [-0.85, 0.0, -0.4], A: 1.4, dMax: 0.8, cp: 4.5 },
+    { name: 'aft', type: 'hull', pos: [0, 0.65, 2.0], A: 1.0, dMax: 0.6, cp: 4.0, steer: 0.55, side: 1.1 },
+    { name: 'stern', type: 'hull', pos: [0, 1.55, 4.2], A: 0.5, dMax: 0.4, cp: 3.0 },
+    { name: 'floatR', type: 'hull', pos: [7.0, 1.05, -2.4], A: 0.9, dMax: 0.3, side: 0.4, drag: 1.3, crash: 'wings-off', sink: 0.7 },
+    { name: 'floatL', type: 'hull', pos: [-7.0, 1.05, -2.4], A: 0.9, dMax: 0.3, side: 0.4, drag: 1.3, crash: 'wings-off', sink: 0.7 },
+    // ---- hard points ----
+    { name: 'tipR', type: 'hard', pos: [7.45, 2.9, -2.4], crash: 'wings-off' },
+    { name: 'tipL', type: 'hard', pos: [-7.45, 2.9, -2.4], crash: 'wings-off' },
+    { name: 'propR', type: 'hard', pos: [2.55, 0.95, -4.2], crash: 'splashdown' },
+    { name: 'propL', type: 'hard', pos: [-2.55, 0.95, -4.2], crash: 'splashdown' },
+    { name: 'noseCone', type: 'hard', pos: [0, 1.0, -6.3], crash: 'terrain' },
+  ],
+  water: { rudder: 52000, rudderFade: 28,
+    uRef: 14, cp: 3.0, zeta: 0.35, slam: 0.9, side: 0.95, cgMin: 0.35,
+    // resistance as a share of what the hull carries, against speed through the water (m/s): the hump, then the planing plateau
+    mu: [[0, 0], [1, 0.03], [3, 0.10], [6, 0.19], [9, 0.28], [12, 0.25], [16, 0.17], [22, 0.12], [34, 0.10]],
+  },
+  control: {
+    rate: 3.0, expoPitch: 0.5, expoRoll: 0.55, expoYaw: 0.6,
+    trimRange: 0.4, trimRate: 0.2,
+    feel: { q0: 1500, push: 0.6 },
+    yawDamper: 0, yawDamperMax: 0,
+    apRollGain: 1.2, apPitchGain: 0.28, apPitchDamp: 0.5, apTrimRate: 0.5,
+    assistTrimRate: 0.35, assistPitchGain: 0.28, assistPitchDamp: 0.45, assistRollGain: 0.8, assistYawGain: 2.5,
+    autothrottle: true, autothrottleBase: 0.5,
+  },
+  limits: { hardLandVy: 3.4, bankCrash: 0.3, gMax: 4.0, gMin: -1.5, slopeCrash: 0.3, slopeCrashSpeed: 22 },
+};
+
+// =============================================================================================
 // POWERED PARAGLIDER — two bodies: the CANOPY (≈26 m² flat, 6 kg of fabric plus the air it carries) and
 // the PILOT + paramotor (124 kg, 25 hp pusher), joined by four tension-only line springs (A and rear
 // line groups to each riser). The pilot swings under the wing; slack lines collapse cells (no loops!).
@@ -382,4 +480,101 @@ export const PPG = {
   limits: { hardLandVy: 3.6, bankCrash: 0.5, gMax: 5, gMin: -1, slopeCrash: 0.5, slopeCrashSpeed: 6, maxTouchdownSpeed: 15 },
 };
 
-export const AIRFRAMES = { jet: ALPHA_JET, lightning: LIGHTNING, ultralight: ULTRALIGHT, ppg: PPG };
+// =============================================================================================
+// BOEING 314 "CLIPPER" — Pan Am's transoceanic flying boat. ~34 t, 46 m wing (266 m²), four 1,500 hp Double Cyclones,
+// sponsons (the stub wings that keep the hull level on the water), a very long hull. Stall ~63 kt with flaps out,
+// lifts off after ~35 s on the water, cruises ~140 kt. Water only: any landing on land wrecks it.
+// Model frame: origin on the hull keel at the main step, +X right, +Y up, −Z forward (bow at z −14.6).
+// =============================================================================================
+export const CLIPPER = {
+  id: 'clipper', kind: 'seaplane', name: 'Boeing 314 Clipper',
+  mass: 29000,
+  inertia: { x: 1.45e6, y: 3.25e6, z: 2.45e6 },
+  cg: [0, 2.6, -2.8],
+  span: 46.3,
+  downwash: 0.11,
+  flaps: 'auto', flapSpeed: [30, 42], flapRate: 0.4, flapTrim: 0.10,    // starting at ~58 kt, all in by ~82 kt (was 82-121 kt, so they stayed down for most of the climb). Level-flight tests: AoA stays under ~8.7 deg (stall warning 12, stall 13.8)
+  airbrake: false,
+  amphibian: false,
+  vTakeoffTrim: 31,
+  vCruise: 70,
+  vSpinMax: 55,
+  groundPitch: 0.03,
+  steerFade: [5, 18], steerWithRoll: 0.5,
+  airfoils: {
+    wing: { a: 4.7, a0: -2.4 * D, aStall: 18 * D, aStallNeg: 11 * D, stallWidth: 2.8 * D, cn90: 1.75, cd0: 0.012, e: 0.8, ar: 8.06,
+      cm0: -0.07, clCap: 2.6, tauSep: 0.9, tauAtt: 4, cpShift: 0.07, flapStall: 0.2,
+      cnTable: [[0, 0], [8, 0.75], [15, 1.3], [19, 1.15], [25, 1.1], [32, 1.12], [40, 1.2], [50, 1.3], [60, 1.4], [75, 1.55], [90, 1.6]] },
+    tail: { a: 3.4, a0: 0, aStall: 16 * D, stallWidth: 3 * D, cn90: 1.6, cd0: 0.010, e: 0.8, ar: 4.2, cm0: 0, clCap: 2.4, tauSep: 0.8, tauAtt: 4, cpShift: 0.1, cnK: 0.3 },
+    fin: { a: 2.6, a0: 0, aStall: 20 * D, stallWidth: 4 * D, cn90: 1.5, cd0: 0.010, e: 0.8, ar: 1.9, cm0: 0, clCap: 2.4, tauSep: 0.8, tauAtt: 4, cpShift: 0.1, cnK: 0.3 },
+  },
+  surfaces: [
+    ...wingStrips({
+      name: 'wing', y: 5.2, x0: 1.4, x1: 23.1, cRoot: 7.8, cTip: 3.7, zLERoot: -5.15, zLETip: -4.1, n: 6,
+      airfoil: 'wing', dihedral: 3 * D, incRoot: 3.5 * D, incTip: 1.5 * D,
+      controls: (i, side) => [
+        ...(i >= 4 ? [{ ctl: 'a', gain: -side * 0.17, drag: 0.03 }] : []),
+        ...(i <= 2 ? [{ ctl: 'flap', gain: 0.30, drag: 0.07, cm: -0.25 }] : []),
+      ],
+    }),
+    ...['R', 'L'].map((sd, k) => ({
+      name: `htail${sd}`, kind: 'tail', side: k ? -1 : 1, pos: [(k ? -1 : 1) * 4.6, 5.6, 15.6], area: 22, chord: 3.2,
+      airfoil: 'tail', downwash: true, eta: 0.92, slip: 0.3, blank: { a1: 0.3, a2: 0.7, depth: 0.5 },
+      controls: [{ ctl: 'e', gain: -0.42, drag: 0.03 }],
+    })),
+    { name: 'fin', kind: 'fin', side: 1, vertical: true, pos: [0, 9.0, 15.8], area: 34, chord: 4.6, airfoil: 'fin', eta: 0.92, slip: 0.3,
+      blank: { a1: 0.35, a2: 0.8, depth: 0.5 }, controls: [{ ctl: 'r', gain: -0.22, drag: 0.03 }] },
+  ],
+  body: [
+    { name: 'hull', pos: [0, 2.5, -2.0], cda: [28, 24, 1.8] },
+    { name: 'tail cone', pos: [0, 4.0, 12.0], cda: [8, 4, 0.2] },
+  ],
+  extraDrag: [
+    { when: 'always', pos: [0, 5.0, -8.0], cda: 2.2 },        // four radial engines, cowls, nacelles
+    { when: 'always', pos: [0, 0.8, -2.0], cda: 1.2 },        // sponsons, struts, bits
+  ],
+  spinModel: { k: 0.6, wEq: 0.4, alpha: [[13, 0], [19, 0.5], [26, 1], [45, 1], [60, 0.3], [75, 0]] },
+  engine: { type: 'prop', power: 3.5e6, staticThrust: 95000, spool: 0.6, pos: [0, 5.4, -7.7], dir: [0, 0, -1], diskArea: 14 },
+  leverRate: 1.6,
+  contacts: [
+    // ---- the hull on the water (waterplane areas per point, m²) ----
+    { name: 'bow', type: 'hull', pos: [0, 0.8, -14.2], A: 3.0, dMax: 0.7, drag: 0.8, side: 0.7 },
+    { name: 'fwdR', type: 'hull', pos: [1.1, 0.15, -10.0], A: 5.0, dMax: 0.9, cp: 2.2 },
+    { name: 'fwdL', type: 'hull', pos: [-1.1, 0.15, -10.0], A: 5.0, dMax: 0.9, cp: 2.2 },
+    { name: 'midR', type: 'hull', pos: [1.2, 0.0, -5.0], A: 7.0, dMax: 1.0 },
+    { name: 'midL', type: 'hull', pos: [-1.2, 0.0, -5.0], A: 7.0, dMax: 1.0 },
+    { name: 'stepR', type: 'hull', pos: [1.2, 0.0, 0.0], A: 7.0, dMax: 1.0, cp: 4.5 },
+    { name: 'stepL', type: 'hull', pos: [-1.2, 0.0, 0.0], A: 7.0, dMax: 1.0, cp: 4.5 },
+    { name: 'aft', type: 'hull', pos: [0, 1.8, 6.5], A: 4.0, dMax: 0.8, cp: 4.0, steer: 0.55, side: 1.1 },
+    { name: 'stern', type: 'hull', pos: [0, 3.3, 13.5], A: 2.0, dMax: 0.6, cp: 3.0 },
+    // sponsons: the stubby stabilising wings low on the hull
+    { name: 'sponR1', type: 'hull', pos: [4.6, 0.9, -4.5], A: 2.5, dMax: 0.5, side: 0.5, drag: 1.1 },
+    { name: 'sponL1', type: 'hull', pos: [-4.6, 0.9, -4.5], A: 2.5, dMax: 0.5, side: 0.5, drag: 1.1 },
+    { name: 'sponR2', type: 'hull', pos: [4.6, 0.9, -0.5], A: 2.5, dMax: 0.5, side: 0.5, drag: 1.1 },
+    { name: 'sponL2', type: 'hull', pos: [-4.6, 0.9, -0.5], A: 2.5, dMax: 0.5, side: 0.5, drag: 1.1 },
+    // ---- hard points ----
+    { name: 'tipR', type: 'hard', pos: [23.1, 6.3, -3.5], crash: 'wings-off' },
+    { name: 'tipL', type: 'hard', pos: [-23.1, 6.3, -3.5], crash: 'wings-off' },
+    { name: 'prop1R', type: 'hard', pos: [6.0, 3.3, -7.5], crash: 'splashdown' },
+    { name: 'prop1L', type: 'hard', pos: [-6.0, 3.3, -7.5], crash: 'splashdown' },
+    { name: 'prop2R', type: 'hard', pos: [12.6, 3.7, -7.5], crash: 'splashdown' },
+    { name: 'prop2L', type: 'hard', pos: [-12.6, 3.7, -7.5], crash: 'splashdown' },
+    { name: 'noseCone', type: 'hard', pos: [0, 2.4, -14.6], crash: 'terrain' },
+  ],
+  water: { rudder: 1400000, rudderFade: 30,
+    uRef: 18, cp: 3.0, zeta: 0.35, slam: 0.9, side: 0.95, cgMin: 0.5,
+    mu: [[0, 0], [1, 0.03], [3, 0.08], [6, 0.14], [9, 0.19], [12, 0.17], [16, 0.12], [22, 0.09], [34, 0.07]],
+  },
+  control: {
+    rate: 2.2, expoPitch: 0.5, expoRoll: 0.55, expoYaw: 0.6,
+    trimRange: 0.4, trimRate: 0.2,
+    feel: { q0: 2000, push: 0.6 },
+    yawDamper: 0, yawDamperMax: 0,
+    apRollGain: 1.0, apPitchGain: 0.28, apPitchDamp: 0.5, apTrimRate: 0.5,
+    assistTrimRate: 0.35, assistPitchGain: 0.28, assistPitchDamp: 0.45, assistRollGain: 0.8, assistYawGain: 2.5,
+    autothrottle: true, autothrottleBase: 0.5,
+  },
+  limits: { hardLandVy: 4.2, bankCrash: 0.25, gMax: 3.0, gMin: -1.0, slopeCrash: 0.3, slopeCrashSpeed: 22 },
+};
+
+export const AIRFRAMES = { jet: ALPHA_JET, lightning: LIGHTNING, ultralight: ULTRALIGHT, ppg: PPG, goose: GOOSE, clipper: CLIPPER };

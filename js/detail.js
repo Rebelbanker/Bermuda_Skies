@@ -9,10 +9,11 @@
 // ground pixel inside the fade distance and none beyond it.
 
 import * as THREE from 'three';
-import { CLS } from './world.js';
+import { CLS, coastDistance, SHORE_BAND } from './world.js';
 
 /** Blowing direction of the sand and the drift of the clouds (m/s east, m/s south on the map). Shared with groundcover.js. */
-export const WIND = { x: 3.4, z: 1.1 };
+import { WIND } from './wind.js';
+export { WIND };
 
 // ---------------------------------------------------------------- weights (pure; unit-tested in node)
 /** Which detail layer a land-cover class uses: 0 grass-like, 1 sand, 2 rock, 3 pavement, -1 none (sea, open water). */
@@ -26,11 +27,24 @@ export function layerOfClass(c) {
   }
 }
 
+/**
+ * Rocky-shore band: for every land cell within `maxD` cells (6 m each) of open sea, the distance in cells (1 = touching the
+ * water); 0 elsewhere and on sea. Beaches stay sand, so the band is only produced for non-beach land. Pure, unit-tested.
+ */
+export function coastBand(w, maxD = 3) {
+  const real = !!(w.shoreHeight && w.L && w.cls);               // the loaded world shares one cached distance map (js/world.js)
+  const src = real ? (w._coast || (w._coast = coastDistance(w, SHORE_BAND))) : coastDistance(w, maxD);
+  const out = new Uint8Array(src.length), top = Math.min(maxD, real ? SHORE_BAND : maxD);
+  for (let k = 0; k < src.length; k++) { const v = src[k]; if (v >= 1 && v <= top) out[k] = v; }
+  return out;
+}
+
 /** RGBA8 weights (R grass, G sand, B rock, A pavement) for the land grid, same size and orientation as the land texture. */
 export function buildDetailWeights(w) {
-  const L = w.L, N = L.w * L.h, out = new Uint8Array(N * 4);
+  const L = w.L, N = L.w * L.h, out = new Uint8Array(N * 4), band = coastBand(w, 2);
   for (let k = 0; k < N; k++) {
-    const l = layerOfClass(w.cls[k]);
+    let l = layerOfClass(w.cls[k]);
+    if (l === 0 && band[k] && w.cls[k] !== CLS.AIRFIELD) l = 2;       // the rocky shore band takes the limestone grain
     if (l >= 0) out[k * 4 + l] = 255;
   }
   return out;
@@ -80,18 +94,18 @@ export function paintGrassTile(S = 512) {
 export function paintSandTile(S = 512) {
   const c = canvas(S), x = c.getContext('2d'), R = rng(23), k = S / 256;
   x.fillStyle = '#808080'; x.fillRect(0, 0, S, S);
-  blotches(x, S, R, 18, ['#92897a', '#716b60', '#9a8f80'], 30 * k, 90 * k, '55');
+  blotches(x, S, R, 18, ['#908a88', '#716d6c', '#9a9390'], 30 * k, 90 * k, '55');
   // wind ripples: lines along the tile's x axis (the shader turns them across the wind); a pale crest and a dark trough each
   const rows = 11;
   for (let i = 0; i < rows; i++) {
     const y0 = (i + 0.5 + (R() - 0.5) * 0.3) * S / rows, amp = (2.5 + R() * 2.5) * k, ph = R() * 6.28, f = 2 + ((R() * 3) | 0);
-    for (const [dy, col, w] of [[0, '#a79c88', 2.6 * k], [3.4 * k, '#5f5a50', 2.2 * k]]) {
+    for (const [dy, col, w] of [[0, '#a8a19e', 2.6 * k], [3.4 * k, '#5f5b5a', 2.2 * k]]) {
       x.strokeStyle = col; x.lineWidth = w; x.beginPath();
       for (let u = 0; u <= S; u += 6) { const y = y0 + dy + Math.sin(u / S * 6.2832 * f + ph) * amp; u ? x.lineTo(u, y) : x.moveTo(u, y); }
       x.stroke();
     }
   }
-  dots(x, S, R, 7000 * k * k, ['#6c675d', '#a69b8a', '#8a8374', '#b4a995'], 0.8 * k, 1.8 * k);   // grains
+  dots(x, S, R, 7000 * k * k, ['#6c6867', '#a69f9d', '#8a8584', '#b4adab'], 0.8 * k, 1.8 * k);   // grains
   return c;
 }
 export function paintRockTile(S = 512) {

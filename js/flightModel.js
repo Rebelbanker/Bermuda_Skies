@@ -42,6 +42,7 @@ export const G = 9.81;
 export const RHO = 1.225;               // sea level, ISA (no altitude effects yet)
 export const SPEED_OF_SOUND = 340;      // m/s (no compressibility yet — Mach is display only)
 export const H_STEP = 1 / 400;          // integration sub-step (s)
+export const RHO_W = 1025;              // sea water (kg/m³)
 
 // International Standard Atmosphere (troposphere + lower stratosphere): density and speed of sound at altitude h (m).
 // Only airframes that ask for it (`atmosphere: true`, the Lightning) use it; the others keep sea-level air, which is
@@ -142,6 +143,7 @@ function prepBody(def, airfoils) {
   return {
     name: def.name || 'body', mass: def.mass, mInert: v3(...mi), cg, I, invI, panels,
     contacts: (def.contacts || []).map((c) => ({ ...c, r: rel(c.pos), load: 0, pen: 0 })),
+    hullA: (def.contacts || []).filter((c) => c.type === 'hull').reduce((t, c) => t + c.A, 0),
     bodyNodes: (def.body || []).map((b) => ({ ...b, r: rel(b.pos) })),
     extras: (def.extraDrag || []).map((b) => ({ ...b, r: rel(b.pos) })),
     engine: def.engine ? { ...def.engine, r: rel(def.engine.pos), dir: norm(v3(...(def.engine.dir || [0, 0, -1]))) } : null,
@@ -168,6 +170,13 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
   const B = prepBody(twoBody ? { ...AF.pilot, name: 'pilot' } : AF, AF.airfoils || {});
   const C = twoBody ? prepBody({ ...AF.canopy, name: 'canopy' }, AF.airfoils) : null;
   const allPanels = C ? C.panels : B.panels;
+  // seaplane hull points: buoyancy stiffness, the share of the mass each carries (for the damping), seabed stiffness
+  for (const c of B.contacts) {
+    if (c.type !== 'hull') continue;
+    c.hk = RHO_W * G * c.A;
+    c.hm = AF.mass * c.A / Math.max(B.hullA, 1e-6);
+    c.hc = Math.sqrt(c.hk * c.hm);
+  }
   const W = AF.mass * G;                                   // total weight
   const ctlCfg = AF.control;
 
@@ -409,7 +418,7 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
   // ===========================================================================================
   function contactForces(st, ctl) {
     let F = V0(), M = V0();
-    let gearLoad = 0, crashWhy = '';
+    let gearLoad = 0, crashWhy = '', afloat = false;
     const fwdW = qRotate(st.q, v3(0, 0, -1));
     for (const c of B.contacts) {
       c.load = 0; c.pen = 0;
@@ -417,9 +426,17 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
       const pw = pointW(st, c.r);
       const gH = groundHeight(pw.x, pw.z);
       const pen = Math.max(gH, waterLevel) - pw.y;
+      // seaplane hull / float point: buoyancy, planing lift and water drag at sea; a hard point on land
+      if (c.type === 'hull') {
+        if (gH >= waterLevel + 0.05) { if (pen > (c.tol ?? 0.03)) { c.pen = pen; crashWhy = c.crash || 'gear-up'; } continue; }
+        const r = hullForces(st, c, pw, gH, ctl, fwdW);
+        if (r.crash) crashWhy = r.crash;
+        if (r.load > 0) { F = add(F, r.F); M = add(M, r.M); gearLoad += r.load; afloat = true; }
+        continue;
+      }
       if (pen <= 0) continue;
       c.pen = pen;
-      if (gH < waterLevel + 0.05) { crashWhy = 'splashdown'; continue; }      // anything touching the sea
+      if (gH < waterLevel + 0.05) { crashWhy = AF.amphibian && c.type === 'wheel' ? 'gear-down' : 'splashdown'; continue; }      // anything touching the sea
       if (c.type === 'hard') { if (pen > (c.tol ?? 0.03)) crashWhy = c.crash || 'terrain'; continue; }
       const vw = pointV(st, c.r);
       if (c.type === 'skid' && -vw.y > (c.crashVy ?? 3)) crashWhy = c.crash || 'terrain';
@@ -449,7 +466,76 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
       M = add(M, cross(c.r, fb));
       if (c.type !== 'skid') maxSinkContact = Math.max(maxSinkContact, -vw.y);
     }
-    return { F, M, gearLoad, crashWhy };
+    // water rudder / differential-thrust steering: yaw torque while the hull is carried by the water
+    if (afloat && AF.water && AF.water.rudder) {
+      const U = Math.hypot(st.vel.x, st.vel.z);
+      const frac = Math.min(1, gearLoad / (AF.mass * G));
+      const k = AF.water.rudder * frac * (0.25 + Math.min(1, U / 6)) * (0.4 + 0.6 * S.engine) * Math.max(0.15, 1 - U / (AF.water.rudderFade ?? 30));
+      M = add(M, v3(0, -(ctl.steer || 0) * k, 0));
+    }
+    return { F, M, gearLoad, crashWhy, afloat };
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // SEAPLANE hull / float point (contact type 'hull'). One point stands for a share of the hull's waterplane
+  // (area c.A): it floats on a spring ρ·g·A·depth (stiffer once the hull's flare is under), gets dynamic planing
+  // lift that grows with the square of the speed through the water (so the hull rises onto the step), a slam
+  // when it drops in, and water drag worked out as a fraction of the point's own support (R/Δ against speed:
+  // the take-off "hump", then the planing plateau) plus a strong keel / side resistance and an optional water
+  // rudder. Nothing here moves the aircraft by itself: the take-off, the hump, the unstick and the landing
+  // all come out of the sums of these point forces and the wing's lift.
+  // ---------------------------------------------------------------------------------------------
+  function hullForces(st, c, pw, gH, ctl, fwdW) {
+    const Wt = AF.water;
+    c.load = 0; c.pen = 0;
+    const out = { F: V0(), M: V0(), load: 0, crash: '' };
+    const depth = waterLevel - pw.y;                    // how far the point is under the surface
+    if (depth <= 0) return out;
+    c.pen = depth;
+    const vw = pointV(st, c.r);
+    // the point is below the sea bed: aground (a keel on the reef)
+    if (pw.y < gH) {
+      const hs = Math.hypot(vw.x, vw.z);
+      if (hs > (Wt.aground ?? 4) || -vw.y > (Wt.agroundVy ?? 2.5)) out.crash = 'aground';
+      const pen = gH - pw.y;
+      let Fn = 6 * c.hk * pen - c.hc * vw.y;
+      Fn = Math.max(0, Math.min(Fn, 8 * c.hk));
+      const mu = 0.9 * Math.tanh(hs / 0.5);
+      const hd = hs > 1e-3 ? { x: vw.x / hs, z: vw.z / hs } : { x: 0, z: 0 };
+      const fb = qRotateInv(st.q, v3(-hd.x * Fn * mu, Fn, -hd.z * Fn * mu));
+      out.F = fb; out.M = cross(c.r, fb); out.load = Fn; c.load = Fn;
+      return out;
+    }
+    const vh = Math.hypot(vw.x, vw.z);
+    // buoyancy: spring in depth, much stiffer once the flare / sponson is immersed; planing lift stiffens it with speed
+    const dSat = c.dMax ?? 0.6;
+    const pl = 1 + (c.cp ?? Wt.cp) * (vh / Wt.uRef) * (vh / Wt.uRef);
+    const kEff = c.hk * pl;
+    let Fn = kEff * (Math.min(depth, dSat) + 3 * Math.max(0, depth - dSat)) - 2 * Math.sqrt(kEff * c.hm) * Wt.zeta * vw.y;
+    // slam: dropping in at speed pushes a lot of water aside
+    if (vw.y < 0 && depth < 1.0) Fn += 0.5 * RHO_W * (Wt.slam ?? 1.0) * c.A * vw.y * vw.y * (1 - depth);
+    Fn = clamp(Fn, 0, c.hk * 12);
+    if (Fn <= 0) return out;
+    // swamped: the hull's bottom is far under (a nose-dive, a wave over the bow)
+    if (depth > (c.sink ?? 1.6)) out.crash = 'swamped';
+    // directions in the water plane (a water rudder turns the direction the keel resists)
+    let tx = fwdW.x, tz = fwdW.z;
+    const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+    if (c.steer) {
+      const a = -(ctl.steer || 0) * c.steer;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const nx = tx * ca - tz * sa, nz = tx * sa + tz * ca; tx = nx; tz = nz;
+    }
+    const lx = -tz, lz = tx;
+    const vLong = vw.x * tx + vw.z * tz, vLat = vw.x * lx + vw.z * lz;
+    let mu = interpTable(Wt.mu, vh) * (c.drag ?? 1);
+    if (c.brake && ctl.brakes) mu += c.brake;
+    const fLong = -Fn * mu * Math.tanh(vLong / 0.4);
+    const fLat = -Fn * (c.side ?? Wt.side) * Math.tanh(vLat / 0.6);
+    const fb = qRotateInv(st.q, v3(tx * fLong + lx * fLat, Fn, tz * fLong + lz * fLat));
+    out.F = fb; out.M = cross(c.r, fb); out.load = Fn; c.load = Fn;
+    maxSinkContact = Math.max(maxSinkContact, -vw.y);
+    return out;
   }
 
   // ===========================================================================================
@@ -641,7 +727,28 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
       s.fuel = Math.max(0, s.fuel - (f.idle + (f.mil - f.idle) * s.engine + f.ab * s.ab) * k * h);
       if (s.fuel <= 0) { s.events.push({ type: 'flameout' }); }
     }
-    s.flapExt = AF.flaps === 'gear' ? towards(s.flapExt, s.gearDown ? 1 : 0, 0.4, h) : 0;
+    if (AF.flaps === 'gear') s.flapExt = towards(s.flapExt, s.gearDown ? 1 : 0, 0.4, h);
+    else if (AF.flaps === 'auto') {
+      // seaplanes (no flap lever): out for the water run and the lift-off, then in again by a speed schedule (AF.flapSpeed = [starts coming in, all in], m/s),
+      // chosen so the angle of attack with the flaps in stays a few degrees under the stall (test/_flaps_*.mjs).
+      // Two things hold them out (the first below the schedule's top speed + 12 m/s): the last 9 m above the surface (a lift-off or the flare: retracting there
+      // sinks her into the water) and an APPROACH. An approach is a power-off-ish descent in the slow part of the schedule, and it is latched:
+      // sinking alone must not count, because taking the flaps in at level-flight speed makes her sink a little, and that used to push them
+      // straight back out (they cycled and stayed down). Power or a climb ends the approach (go-around, take-off).
+      s.airT = s.onGround ? 0 : (s.airT || 0) + h;
+      const agl = s.pos.y - Math.max(groundHeight(s.pos.x, s.pos.z), waterLevel);
+      const vTop = AF.flapSpeed[1];
+      if (s.flapApproach) { if (s.throttle > 0.65 || s.vel.y > 1.0 || agl > 250 || s.speed > vTop + 2) s.flapApproach = false; }
+      else if (!s.onGround && s.vel.y < -1.0 && s.throttle < 0.45 && agl < 200 && s.speed < vTop) s.flapApproach = true;
+      const hold = ((s.airT < 1.0 || agl < 9) && s.speed < vTop + 12) || s.flapApproach;     // (+12 m/s: a hands-off climb-out can run past the schedule's top speed while still within 9 m of the water; a real low pass at 100 kt+ does not get flaps thrown out)
+      const flap0 = s.flapExt;
+      s.flapExt = towards(s.flapExt, hold ? 1 : 1 - sstep(AF.flapSpeed[0], AF.flapSpeed[1], s.speed), AF.flapRate ?? 0.35, h);
+      // Flap-elevator interconnect. The flaps' lift is strong, so bringing them in moves the level-flight trim by about a third of the elevator range:
+      // with no compensation a hands-off climb-out drops its nose ~10 deg and dives at the water as they retract (extending them would pitch her up
+      // the same way). The trim follows the flaps by the elevator that keeps the same speed in level flight (AF.flapTrim, from solveTrim).
+      if (AF.flapTrim) s.trim = clamp(s.trim - (s.flapExt - flap0) * AF.flapTrim / ctlCfg.trimRange, -1, 1);
+    }
+    else s.flapExt = 0;
     s.brakes = !!input.brakes && s.onGround;
     s.airbrake = !!input.brakes && !s.onGround && !!AF.airbrake;
 
@@ -757,6 +864,7 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
 
     // ---- ground state, touchdown, crash rules ----
     if (gc.crashWhy) { crash(gc.crashWhy); return; }
+    s.afloat = !!gc.afloat;
     const wasGround = s.onGround;
     s.onGround = gc.gearLoad > 0;
     if (s.onGround) airTime = 0; else airTime += h;
@@ -778,10 +886,10 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
     // the paraglider pilot falling over on the ground
     if (ppg && s.onGround && Math.abs(s.bank) > AF.limits.bankCrash) { crash('wings-off'); return; }
     // rough ground at speed
-    if (s.onGround && s.speed > AF.limits.slopeCrashSpeed && slopeAt(s.pos.x, s.pos.z) > AF.limits.slopeCrash) { crash('terrain'); return; }
-    // the CG itself in the sea / under the ground (a dive straight in)
+    if (s.onGround && !s.afloat && s.speed > AF.limits.slopeCrashSpeed && slopeAt(s.pos.x, s.pos.z) > AF.limits.slopeCrash) { crash('terrain'); return; }
+    // the CG itself in the sea / under the ground (a dive straight in); a flying boat's CG rides above the water line
     const gH = groundHeight(s.pos.x, s.pos.z);
-    if (s.pos.y < waterLevel + 0.3 && gH < waterLevel) { crash('splashdown'); return; }
+    if (s.pos.y < waterLevel + (AF.water ? (AF.water.cgMin ?? 0.2) : 0.3) && gH < waterLevel) { crash('splashdown'); return; }
     if (s.pos.y < gH - 0.2) crash('terrain');
   }
 
@@ -955,11 +1063,11 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
       surf: { e: 0, a: 0, r: 0, flap: 0 },
       ab: 0, gearDown: init.gearDown ?? true, brakes: false, airbrake: false,
       onGround, landed: false, crashed: false, crashReason: '',
-      aoa: 0, sideSlip: 0, stallFactor: 1, stallWarn: 0, spinning: false,
+      aoa: 0, sideSlip: 0, stallFactor: 1, stallWarn: 0, spinning: false, flapApproach: false,
       autopilot: false, assist: false, overG: false,
       collapse: 0, collapseL: 0, collapseR: 0, lineG: 1, brakeL: 0, brakeR: 0, speedBar: 0, weightShift: 0,
     });
-    S.flapExt = AF.flaps === 'gear' && S.gearDown ? 1 : 0;
+    S.flapExt = AF.flaps === 'gear' && S.gearDown ? 1 : AF.flaps === 'auto' ? 1 - sstep(AF.flapSpeed[0], AF.flapSpeed[1], V) : 0;
     apWas = false; bankHold = null; airTime = onGround ? 0 : 1; lowLoadT[0] = lowLoadT[1] = 0; acc = 0;
     touchdownArmed = !onGround; maxSinkContact = 0;
     S.trim = 0;
@@ -989,7 +1097,7 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
       if (twoBody) placeCanopy(0);
       // let the gear settle (brakes on, engine idle), then start from rest
       input.throttle = 0; input.brakes = true; S.throttle = 0; S.engine = 0; S.onGround = true;
-      for (let i = 0; i < 400 && !S.crashed; i++) substep(H_STEP);
+      for (let i = 0, n = AF.water ? 4000 : 400; i < n && !S.crashed; i++) substep(H_STEP);
       S.vel = V0(); S.omega = V0();
       if (twoBody) { S.canopy.vel = V0(); S.canopy.omega = V0(); }
       S.crashed = false; S.crashReason = ''; S.landed = false;
@@ -1037,13 +1145,16 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
     let best = null;
     for (const c of B.contacts) {
       if (c.type === 'hard' || c.type === 'skid') continue;
+      if (c.retract && !S.gearDown) continue;
       const rw = qRotate(S.q, c.r);
-      const need = groundHeight(init.x + rw.x, init.z + rw.z) - rw.y;     // CG height for this contact to touch
+      // CG height for this contact to touch (a hull point rides about a third of a metre into the water)
+      const need = c.type === 'hull' ? Math.max(groundHeight(init.x + rw.x, init.z + rw.z), waterLevel - 0.35) - rw.y
+        : groundHeight(init.x + rw.x, init.z + rw.z) - rw.y;
       if (best === null || need > best) best = need;
     }
-    const gear = B.contacts.filter((c) => c.type !== 'hard' && c.type !== 'skid');
-    const kSum = gear.reduce((a, c) => a + c.k, 0) || 1;
-    S.pos = v3(init.x, (best ?? init.y) - W / kSum, init.z);
+    const gear = B.contacts.filter((c) => c.type !== 'hard' && c.type !== 'skid' && !(c.retract && !S.gearDown));
+    const kSum = gear.reduce((a, c) => a + (c.k ?? c.hk), 0) || 1;
+    S.pos = v3(init.x, (best ?? init.y) - (gear.some((c) => c.type === 'hull') ? 0 : W / kSum), init.z);
     S.vel = V0();
   }
 

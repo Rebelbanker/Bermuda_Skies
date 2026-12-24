@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { displayReferred } from './post.js';
 import { loftBody, nacaHalf } from './loft.js';
+import { buildUltralightPod } from './cockpits.js';
 
 function mat(color, metalness = 0.15, roughness = 0.6, extra = {}) {
   return new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
@@ -398,32 +399,9 @@ export function createUltralight({ gaugeCanvas } = {}) {
   wheel(0.9, -0.55, 0.22, [0.3, -0.62, -0.75]);
   gearGroup.add(bar([-0.9, -1.03, -0.55], [0.9, -1.03, -0.55], 0.025, tube));
 
-  // ================================================================ cockpit (F1): small instrument panel with the gauge canvas
-  // (eye at y 0.36, z -0.62; the panel sits ~22° below the sight line, under the HUD glass)
-  let gaugeTexture = null;
-  if (gaugeCanvas) {
-    gaugeTexture = new THREE.CanvasTexture(gaugeCanvas);
-    gaugeTexture.colorSpace = THREE.SRGBColorSpace;
-    const tilt = -0.42;
-    const panelBack = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.27, 0.04), mat(0x24282f, 0.2, 0.8));
-    panelBack.position.set(0, 0.13, -1.14);
-    panelBack.rotation.x = tilt;
-    cockpitGroup.add(panelBack);
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.236),
-      displayReferred(new THREE.MeshBasicMaterial({ map: gaugeTexture })));
-    panel.position.set(0, 0.14, -1.115);
-    panel.rotation.x = tilt;
-    cockpitGroup.add(panel);
-    // glare shield lip + the pod's white sills either side
-    const lip = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.025, 0.12), white);
-    lip.position.set(0, 0.26, -1.2);
-    cockpitGroup.add(lip);
-    for (const s of [-1, 1]) {
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.06, 1.1), white);
-      sill.position.set(s * 0.5, 0.02, -1.0);
-      cockpitGroup.add(sill);
-    }
-  }
+  // ================================================================ cockpit (F1): the instrument pod with steam gauges (js/cockpits.js)
+  const instPod = gaugeCanvas ? buildUltralightPod(cockpitGroup, { gaugeCanvas }) : null;
+  const gaugeTexture = instPod ? instPod.gaugeTexture : null;
 
   let propAngle = 0;
 
@@ -441,6 +419,7 @@ export function createUltralight({ gaugeCanvas } = {}) {
     elevator.rotation.x = -surf.e * 0.4;
     rudder.rotation.y = surf.r * 0.45;
     for (const A of ailerons) A.pivot.rotation.x = -A.s * surf.a * 0.35;
+    if (instPod) instPod.update(s, dt);
   }
 
   function applyView(view) {

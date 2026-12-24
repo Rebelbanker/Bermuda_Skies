@@ -32,6 +32,7 @@ check('mostly power boats with a few sailboats (about one in eight)', sail > boa
 check('placement is deterministic', again === 0);
 // they lie bow to wind with scatter: mean heading points into the wind
 const wl = Math.hypot(WIND.x, WIND.z), sx = hd.reduce((a, h) => a + Math.sin(h), 0) / hd.length, sz = hd.reduce((a, h) => a + Math.cos(h), 0) / hd.length;
-check('boats lean bow into the wind on average but point every which way', sx * -WIND.x / wl + sz * -WIND.z / wl > 0.15, sx.toFixed(2) + ',' + sz.toFixed(2));
+check('every moored boat lies bow to the wind (within 5 degrees)', hd.every((h) => Math.sin(h) * -WIND.x / wl + Math.cos(h) * -WIND.z / wl > Math.cos(5 * Math.PI / 180)), sx.toFixed(2) + ',' + sz.toFixed(2));
+check('...so the average heading is dead into the wind', sx * -WIND.x / wl + sz * -WIND.z / wl > 0.99, sx.toFixed(3) + ',' + sz.toFixed(3));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

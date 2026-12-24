@@ -178,6 +178,31 @@ if (world.real) {
   check('real: south of the island the sea is deep within 6 km (> 150 m at 14 km)', dAt(-8000, 20000) > 150, `${dAt(-8000, 20000).toFixed(0)}`);
 }
 
+// ---- sheltered harbours are calm: no breaking surf along their shores (the renderer draws no whitewash where exposure is low)
+{
+  const regions = [['Hamilton Harbour', -11200, -8800, 7300, 9000], ['Great Sound', -13500, -10800, 5300, 7600], ['Dockyard / Grassy Bay', -15600, -13800, 3800, 5600]];
+  for (const [name, x0, x1, z0, z1] of regions) {
+    let n = 0, rough = 0;
+    for (let j = 0; j < sb.stats.H; j++) for (let i = 0; i < sb.stats.W; i++) {
+      const k = j * sb.stats.W + i, d = sb.sd[k];
+      if (d <= 0 || d > 60) continue;
+      const x = sb.box.xmin + (i + 0.5) * sb.box.res, z = sb.box.zmin + (j + 0.5) * sb.box.res;
+      if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+      n++; if (sb.surf[k] > 40 || sb.swell[k] > 40) rough++;
+    }
+    check(`calm: ${name} shore water has no surf or swell (${rough}/${n} rough cells)`, n > 50 && rough / n < 0.03, `${rough}/${n}`);
+  }
+  // ...while the exposed south shore still breaks
+  let n = 0, surfy = 0;
+  for (let j = 0; j < sb.stats.H; j++) for (let i = 0; i < sb.stats.W; i++) {
+    const k = j * sb.stats.W + i, d = sb.sd[k]; if (d <= 0 || d > 60) continue;
+    const x = sb.box.xmin + (i + 0.5) * sb.box.res, z = sb.box.zmin + (j + 0.5) * sb.box.res;
+    if (x < -9000 || x > -3500 || z < 8200) continue;
+    n++; if (sb.surf[k] > 40) surfy++;
+  }
+  check('calm: the exposed south shore still has surf', n > 50 && surfy / n > 0.25, `${surfy}/${n}`);
+}
+
 // ---- real navigation data (data/navaids.json): marks, lights, wrecks, moorings, ferries
 if (world.nav) {
   const nav = world.nav, { lampOn } = await import('../js/seamarks.js');

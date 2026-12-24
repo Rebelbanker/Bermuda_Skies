@@ -32,7 +32,31 @@ const container = document.getElementById('game');
 // default; ?nopost renders straight to the screen like before. ?q=low|medium|high picks a quality preset.
 const URLQ = new URLSearchParams(location.search);
 const USE_POST = !URLQ.has('nopost');
-const renderer = new THREE.WebGLRenderer({ antialias: !USE_POST, powerPreference: 'high-performance' });
+// A plain message on screen instead of a frozen page, for the things a player cannot see in a console: no WebGL2, a start-up
+// error, a graphics driver that reset itself (Windows does this after a GPU hang; the game reloads).
+let fatalShown = false;
+function fatal(title, detail) {
+  if (fatalShown) return;                            // the first message is the one that explains it
+  fatalShown = true;
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#10202c;color:#cfe6f2;font:16px/1.6 system-ui,sans-serif;z-index:100;text-align:center;padding:32px';
+  d.innerHTML = `<div style="max-width:560px"><b style="font-size:20px">${title}</b><br><br>${detail}</div>`;
+  document.body.appendChild(d);
+}
+window.addEventListener('error', (e) => { if ((!window.__bs || !window.__bs.loadTimes) && String(e.filename || '').startsWith(location.origin)) fatal('Bermuda Skies could not start', 'Something went wrong while loading. Please close it and open it again; if it keeps happening, update your graphics driver.<br><br><small style="opacity:.6">' + String(e.message || e.error || '').slice(0, 300) + '</small>'); });
+window.addEventListener('unhandledrejection', (e) => { if (!window.__bs || !window.__bs.loadTimes) fatal('Bermuda Skies could not start', 'Something went wrong while loading. Please close it and open it again.<br><br><small style="opacity:.6">' + String((e.reason && e.reason.message) || e.reason || '').slice(0, 300) + '</small>'); });
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: !USE_POST, powerPreference: 'high-performance' });
+} catch (err) {
+  fatal('Your graphics do not support WebGL 2', 'Bermuda Skies needs a graphics card or chip with WebGL 2 (almost every computer from the last ten years has it). Updating the graphics driver usually fixes this.<br><br><small style="opacity:.6">' + String(err.message || err).slice(0, 300) + '</small>');
+  throw err;
+}
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  fatal('The graphics driver restarted', 'Reloading Bermuda Skies…');
+  setTimeout(() => location.reload(), 1500);
+});
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -44,11 +68,16 @@ const loadMsg = document.createElement('div');
 loadMsg.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#10202c;color:#cfe6f2;font:16px/1.5 system-ui,sans-serif;z-index:50;text-align:center;padding:24px';
 loadMsg.textContent = 'Loading Bermuda…';
 document.body.appendChild(loadMsg);
+const T0 = performance.now(), loadT = {};            // start-up timing, printed once to the console ([load] ...)
+// the build below is one long synchronous job (seconds on a laptop): say what it is doing and give the page a moment to
+// show it between the steps, so a slow PC does not look frozen. (A timer, not requestAnimationFrame, so it never stalls
+// in a background window.)
+const loadStep = (text) => { loadMsg.textContent = text; return new Promise((r) => setTimeout(r, 30)); };
 try {
   setWorld(await loadWorldBrowser('./data/'));
+  loadT.world = performance.now() - T0;
 } catch (err) {
-  loadMsg.innerHTML = '<div><b>Bermuda map data not found.</b><br>Run <code>npm run bake</code> once in this folder (needs internet), then reload.<br><small>' +
-    String(err.message || err) + '</small></div>';
+  fatal('Bermuda map data not found', 'Run <code>npm run bake</code> once in this folder (needs internet), then reload.<br><small style="opacity:.6">' + String(err.message || err) + '</small>');
   throw err;
 }
 
@@ -59,18 +88,30 @@ const post = USE_POST ? createPost(renderer, scene, camera, { sunDir: SUN_DIR, q
 renderer.info.autoReset = false;               // the post pipeline renders several passes a frame: count them all (perf overlay, ` key)
 function renderFrame(dt) { renderer.info.reset(); if (post) post.render(dt); else renderer.render(scene, camera); }
 
+await loadStep('Shaping the island…');
+let tk = performance.now();
 const terrainGroup = buildTerrainMesh();
 scene.add(terrainGroup);
+loadT.terrain = performance.now() - tk;
+await loadStep('Building the towns, roads, reefs and trees…');
+tk = performance.now();
 const scenery = buildScenery(scene);
-loadMsg.remove();
+loadT.scenery = performance.now() - tk;
+await loadStep('Launching the boats, birds and whales…');
+tk = performance.now();
 const blobShadow = makeBlobShadow(scene);
 // quality presets drive the scenery too (cloud count, MSAA-dependent edge fading, ...)
 const life = buildLife(scene, scenery.ocean);  // birds, boats, cruise ship (js/life.js)
 const fx = createFx(scene);                    // particles: afterburner, vapour, spray, dust (js/fx.js)
 const shadows = createShadowRig(renderer, scene, scenery.sun, SUN_DIR);   // real sun shadow under the aircraft (js/look.js)
 shadows.markReceivers();
+loadT.life = performance.now() - tk;
+loadMsg.textContent = 'Warming up the graphics…';       // the first frame compiles every shader (slow on some Windows drivers); removed after it
 if (post) {
-  post.onQuality((Q) => { terrainGroup.userData.detail?.setStrength(Q.detail ?? 1); scenery.setQuality(Q, Q.msaa > 0); fx.setQuality(Q); life.setQuality(Q); shadows.setSize(Q.shadowSize); });
+  post.onQuality((Q, name, auto) => {
+    terrainGroup.userData.detail?.setStrength(Q.detail ?? 1); scenery.setQuality(Q, Q.msaa > 0); fx.setQuality(Q); life.setQuality(Q); shadows.setSize(Q.shadowSize);
+    if (auto) flash(`GRAPHICS: ${name.toUpperCase()} (AUTO · TOO SLOW · K TO CHANGE)`, 3);
+  });
   terrainGroup.userData.detail?.setStrength(post.Q.detail ?? 1); scenery.setQuality(post.Q, post.Q.msaa > 0); fx.setQuality(post.Q); life.setQuality(post.Q); shadows.setSize(post.Q.shadowSize);
 } else scenery.setQuality({ clouds: 1 }, true);
 const shadowsOn = () => (post ? post.Q.shadows : true);
@@ -98,14 +139,15 @@ function getCraft(id) {
   if (crafts[id]) return crafts[id];
   const def = AIRCRAFT[id];
   const gaugeCanvas = document.createElement('canvas');
-  gaugeCanvas.width = 1024;
-  gaugeCanvas.height = 432;
+  gaugeCanvas.width = def.gaugeSize ? def.gaugeSize[0] : 1024;       // the period cockpits paint steam gauges on a taller panel
+  gaugeCanvas.height = def.gaugeSize ? def.gaugeSize[1] : 432;
   const visual = def.makeVisual({ gaugeCanvas });
   // cartoon look: banded toon shading + a bold outline on the exterior (the cockpit interior and the paraglider's
   // animated, vertex-coloured canopy keep their own materials; the canopy still gets an outline)
   const inCockpit = (m) => { for (let o = m.parent; o; o = o.parent) if (o === visual.cockpitGroup) return true; return false; };
   toonifyAircraft(visual.root, {
     skip: inCockpit,
+    waterClip: def.kind === 'seaplane',                  // the hull sits in the sea: hide what is below the surface
     keep: (m) => !!m.geometry.attributes.color,
     shareHull: (m) => !!m.geometry.attributes.color,
   });
@@ -145,8 +187,11 @@ const input = new Input(window);
 
 let state = 'menu';           // menu | fly | paused | crashed
 // views (F-15 Strike Eagle III numbering): F1 cockpit, F2 full HUD (no panel),
-// F3 rear, F5 remote/chase, F6 side. V toggles cockpit <-> chase.
-let view = 'chase';           // cockpit | hud | rear | chase | side
+// F3 rear, F4 flyby, F5 remote/chase (the default), F6 side. The same views sit on the number row 1-6 (a Mac's F-keys
+// are media keys without Fn); 0 or Backspace = back to the default chase view; C steps through all of them; V toggles cockpit <-> chase.
+const VIEWS = ['chase', 'side', 'rear', 'flyby', 'cockpit', 'hud'];       // C cycles in this order
+const VIEW_NAMES = { cockpit: 'COCKPIT', hud: 'HUD', rear: 'REAR', chase: 'CHASE', side: 'SIDE', flyby: 'FLYBY' };
+let view = 'chase';           // cockpit | hud | rear | chase | side | flyby
 let lastMode = 'ground';      // ground | air
 let gearAnim = 0;             // 0 down, 1 up
 let lowFuelWarned = false;
@@ -163,6 +208,7 @@ let brakesOn = false;         // B (toggle) — wheel brakes on ground, airbrake
 let throttleCmd = 0;
 let abCmd = false;
 let flashText = '', flashT = 0;
+const hudOverlay = {};          // aircraft id -> the full HUD is on (true) or off (false) in its F1 view; unset = the aircraft's default
 
 function flash(text, secs = 1.6) { flashText = text; flashT = secs; }
 
@@ -204,6 +250,11 @@ const ui = new UI({
   onSelectAircraft: (id) => { if (state === 'menu') selectAircraft(id); },
 });
 ui.setInvertPitch(settings.invertPitch);
+// pause by itself when the window loses focus or is hidden (alt-tab, minimise, another app): the desktop build keeps running
+// in the background, so the flight would otherwise carry on unseen and crash. ?nopause turns it off (automated tests).
+function autoPause() { if (state === 'fly' && !URLQ.has('nopause')) { state = 'paused'; ui.show('pause'); } }
+window.addEventListener('blur', () => setTimeout(() => { if (!document.hasFocus()) autoPause(); }, 400));   // not on a momentary blur (full-screen switch)
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); });
 selectAircraft(settings.aircraft);
 ui.show('menu');
 
@@ -212,6 +263,9 @@ const chasePos = new THREE.Vector3();
 const chaseLook = new THREE.Vector3();
 const chaseUp = new THREE.Vector3(0, 1, 0);
 let chaseInited = false;
+// flyby camera: a fixed point in the world that the aircraft flies past, re-placed ahead of it once it has gone by
+const flybyPos = new THREE.Vector3();
+let flybyInited = false, flybySide = 1, flybyFov = 40;
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 function startGame(mode) {
@@ -229,7 +283,7 @@ function startGame(mode) {
   timeScale = 1;
   gearAnim = model.state.gearDown ? 0 : 1;
   view = 'chase';
-  chaseInited = false;
+  chaseInited = false; flybyInited = false;
   crashShown = false;
   crashTimer = 0;
   state = 'fly';
@@ -344,7 +398,7 @@ function readControls(s2, inp, dt) {
       if (abCmd) throttleCmd = 1;
       flash(abCmd ? 'AFTERBURNER' : 'AFTERBURNER OFF', 1.0);
     } else {
-      flash(kind === 'ppg' ? 'NO AFTERBURNER · IT IS A LAWNMOWER ENGINE' : 'NO AFTERBURNER ON A 50 HP TWO-STROKE', 1.4);
+      flash(kind === 'ppg' ? 'NO AFTERBURNER · IT IS A LAWNMOWER ENGINE' : kind === 'seaplane' ? 'NO AFTERBURNER · JUST RADIAL ENGINES' : 'NO AFTERBURNER ON A 50 HP TWO-STROKE', 1.4);
     }
   }
   if (throttleCmd < 0.99) abCmd = false;
@@ -353,13 +407,19 @@ function readControls(s2, inp, dt) {
 
   // GEAR (G), BRAKES (B toggle; SPACE held also brakes)
   if (input.pressed('KeyG')) {
-    if (!jet) flash(kind === 'ppg' ? 'NO GEAR · YOUR FEET ARE THE GEAR' : 'FIXED GEAR', 1.2);
+    if (kind === 'seaplane') {
+      if (!craft.def.hud.gear) flash('NO WHEELS · SHE LANDS ON THE WATER', 1.4);
+      else if (s2.onGround && s2.gearDown && !s2.afloat) flash('GEAR LOCKED · WEIGHT ON WHEELS', 1.2);
+      else { s2.gearDown = !s2.gearDown; flash(s2.gearDown ? 'WHEELS DOWN · FOR A RUNWAY ONLY' : 'WHEELS UP · FOR THE WATER', 1.2); }
+    }
+    else if (!jet) flash(kind === 'ppg' ? 'NO GEAR · YOUR FEET ARE THE GEAR' : 'FIXED GEAR', 1.2);
     else if (s2.onGround && s2.gearDown) flash('GEAR LOCKED · WEIGHT ON WHEELS', 1.2);
     else s2.gearDown = !s2.gearDown;
   }
   if (input.pressed('KeyB')) {
     brakesOn = !brakesOn;
     if (jet) flash(brakesOn ? (s2.onGround ? 'WHEEL BRAKES' : 'AIRBRAKE OUT') : (s2.onGround ? 'BRAKES OFF' : 'AIRBRAKE IN'), 1.0);
+    else if (kind === 'seaplane' && !craft.def.hud.gear) { brakesOn = false; flash('NO BRAKES ON THE WATER · CUT THE POWER AND LET HER COAST', 1.6); }
     else flash(brakesOn ? (kind === 'ppg' ? 'STOP · DIG IN YOUR HEELS' : (s2.onGround ? 'WHEEL BRAKES' : 'WHEEL BRAKES (ON TOUCHDOWN)')) : 'BRAKES OFF', 1.0);
   }
   // advancing to takeoff power on the ground releases the parking brake
@@ -381,21 +441,32 @@ function readControls(s2, inp, dt) {
   else if (input.pressed('KeyT', { shift: false })) { timeScale = 1; flash('TIME x1', 1.0); }
 
   // VIEWS
-  if (input.pressed('F1')) view = 'cockpit';
-  if (input.pressed('F2')) view = 'hud';
-  if (input.pressed('F3')) view = 'rear';
-  if (input.pressed('F5')) { view = 'chase'; chaseInited = false; }
-  if (input.pressed('F6')) { view = 'side'; chaseInited = false; }
-  if (input.pressed('KeyV')) {
-    view = (view === 'cockpit' || view === 'hud') ? 'chase' : 'cockpit';
-    chaseInited = false;
-  }
+  const setView = (v) => {
+    if (v === view && v !== 'flyby') return;                  // pressing the same key again does nothing (a second F4 asks for a fresh flyby)
+    view = v; chaseInited = false; flybyInited = false;
+    flash(`VIEW: ${v === 'cockpit' && craft.def.kind === 'ppg' ? 'PILOT' : VIEW_NAMES[v]}${v === 'chase' ? ' (DEFAULT)' : ''}`, 1.0);
+  };
+  if (input.pressed(['F1', 'Digit1'])) setView('cockpit');
+  if (input.pressed(['F2', 'Digit2'])) setView('hud');
+  if (input.pressed(['F3', 'Digit3'])) setView('rear');
+  if (input.pressed(['F4', 'Digit4'])) setView('flyby');
+  if (input.pressed(['F5', 'Digit5', 'Digit0', 'Backspace'])) setView('chase');
+  if (input.pressed(['F6', 'Digit6'])) setView('side');
+  if (input.pressed('KeyC')) setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
+  if (input.pressed('KeyV')) setView((view === 'cockpit' || view === 'hud') ? 'chase' : 'cockpit');
   if (input.pressed('KeyZ')) zoom = Math.max(0.45, zoom / 1.2);
   if (input.pressed('KeyX')) zoom = Math.min(1.5, zoom * 1.2);
 
   // HUD: H brighter, SHIFT+H dimmer, D declutter
   if (input.pressed('KeyH', { shift: false })) hudBright = Math.min(1, hudBright + 0.15);
   if (input.pressed('KeyH', { shift: true })) hudBright = Math.max(0.25, hudBright - 0.15);
+  // Y: the F1 cockpit HUD overlay on / off. The jets start with it on, the period aircraft (Goose, Clipper, ultralight,
+  // paraglider: they have steam gauges to read) start with it off; F2 is always the full HUD
+  if (input.pressed('KeyY')) {
+    const id = craft.def.id, now = hudOverlay[id] ?? !craft.def.hud.classic;
+    hudOverlay[id] = !now;
+    flash(hudOverlay[id] ? 'COCKPIT HUD ON' : 'COCKPIT HUD OFF', 1.0);
+  }
   if (input.pressed('KeyD')) { declutter = (declutter + 1) % 3; flash(['HUD FULL', 'HUD DECLUTTER', 'HUD MINIMAL'][declutter], 1.0); }
 
   // QUALITY (K): high -> medium -> low (post.js presets: resolution cap, MSAA, bloom, shadows, clouds, scenery life)
@@ -405,7 +476,7 @@ function readControls(s2, inp, dt) {
     flash(`GRAPHICS: ${next.toUpperCase()}`, 1.4);
   }
   // PERFORMANCE OVERLAY (`): fps, frame time (avg / worst), CPU time per frame, draw calls, triangles. SHIFT+`: ground detail on / off to compare.
-  if (input.pressed('Backquote', { shift: false })) { perfOn = !perfOn; flash(perfOn ? 'PERFORMANCE READOUT ON (top right)' : 'PERFORMANCE READOUT OFF', 1.2); }
+  if (input.pressed('Backquote', { shift: false })) { perfOn = !perfOn; flash(perfOn ? 'PERFORMANCE READOUT ON (top right) · ' + gpuName() : 'PERFORMANCE READOUT OFF', perfOn ? 3 : 1.2); }
   if (input.pressed('Backquote', { shift: true })) {
     detailOn = !detailOn;
     terrainGroup.userData.detail?.setStrength(detailOn ? (post ? post.Q.detail ?? 1 : 1) : 0);
@@ -419,9 +490,28 @@ function readControls(s2, inp, dt) {
 }
 
 let gameTime = 0;
+let gaugeT = 1;                // time since the cockpit gauge panel was last repainted
 
+// Which graphics chip and backend the browser really gave us (an integrated or software renderer explains a slow machine).
+let _gpu = null;
+function gpuName() {
+  if (_gpu) return _gpu;
+  try {
+    const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
+    _gpu = (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)).replace(/^ANGLE \((.*)\)$/, '$1').slice(0, 90);
+  } catch { _gpu = 'unknown GPU'; }
+  return _gpu;
+}
 function frame(now) {
   requestAnimationFrame(frame);
+  if (!frame.n) { frame.n = 1; loadT.firstFrame = performance.now() - T0; } else if (frame.n++ === 1) {
+    loadT.ready = performance.now() - T0;                 // the first frame compiles the shaders and uploads the geometry
+    loadMsg.remove();
+    window.__bs.loadTimes = loadT;
+    window.__bs.gpu = gpuName();
+    console.info('[gpu] ' + gpuName() + ' · devicePixelRatio ' + window.devicePixelRatio + ' · ' + innerWidth + 'x' + innerHeight);
+    console.info('[load] ' + Object.entries(loadT).map(([k, v]) => `${k} ${(v / 1000).toFixed(2)} s`).join(' · '));
+  }
   const t = now / 1000;
   const rawDt = (t - (frame.last ?? t)) || 0.016;
   frame.last = t;
@@ -480,6 +570,11 @@ function update(dt) {
     model.step(dt * timeScale);
 
     if (timeScale === 1) craft.fx.update(dt, s2, s2.events);
+    if (timeScale === 1 && scenery.ocean && scenery.ocean.wake) {      // interactive water: wake, bow wave, prop wash, splash rings (js/wake.js)
+      const wk = scenery.ocean.wake;
+      wk.aircraft(dt, s2, craft);
+      for (const ev of s2.events) if (ev.type === 'splash') wk.splash(s2.vpos.x, s2.vpos.z, 2.5);
+    }
 
     // events -> audio
     for (const ev of s2.events) {
@@ -540,6 +635,30 @@ function update(dt) {
         camera.position.addScaledVector(tmpR, (Math.random() - 0.5) * 0.05 * (1 - s2.stallFactor));
         camera.position.addScaledVector(tmpU, (Math.random() - 0.5) * 0.05 * (1 - s2.stallFactor));
       }
+    } else if (view === 'flyby') {
+      // F4 flyby: the camera waits at a fixed point in the world, ahead of the aircraft and off to one side, and turns to
+      // watch it go past. Once it is well behind, the camera hops to a new spot ahead. The lens zooms with the distance.
+      const size = cam.chase.back;                               // a stand-in for how big the aircraft is
+      const spd = s2.speed;
+      if (spd > 6) tmpDesired.set(s2.vel.x, s2.vel.y, s2.vel.z).divideScalar(spd); else tmpDesired.copy(tmpF);
+      tmpLook.copy(flybyPos).sub(tmpPos);                        // aircraft -> camera
+      const along = tmpLook.dot(tmpDesired), dist = tmpLook.length();
+      const placeD = Math.min(1500, Math.max(size * 8, spd * 4));
+      if (!flybyInited || along < -Math.max(size * 4, spd * 2.5) || dist > placeD * 2.4) {
+        tmpOff.copy(tmpR); tmpOff.y = 0;                         // the aircraft's right, level
+        if (tmpOff.lengthSq() < 1e-4) tmpOff.set(1, 0, 0);
+        tmpOff.normalize().multiplyScalar(flybySide * (size * 2.2 + spd * 0.12));
+        flybySide = -flybySide;                                  // the next pass is on the other side
+        flybyPos.copy(tmpPos).addScaledVector(tmpDesired, placeD).add(tmpOff);
+        flybyPos.y += size * 0.35;
+        flybyInited = true;
+      }
+      const th = def.groundHeight(flybyPos.x, flybyPos.z);
+      if (flybyPos.y < Math.max(th, 0) + cam.minCamAgl + 0.5) flybyPos.y = Math.max(th, 0) + cam.minCamAgl + 0.5;
+      camera.position.copy(flybyPos);
+      camera.up.copy(WORLD_UP);
+      camera.lookAt(tmpPos);
+      flybyFov = Math.min(62, Math.max(9, 2 * Math.atan(size * 1.3 / Math.max(dist, size)) * 180 / Math.PI));
     } else {
       // chase (F5) / side (F6): smoothed follow camera. Its "up" follows the
       // aircraft's up (smoothed) so loops and rolls don't flip the view.
@@ -575,7 +694,7 @@ function update(dt) {
 
     // FOV: speed-based in the follow views, fixed in the cockpit (so the HUD
     // pitch ladder stays conformal), times the Z/X zoom
-    const baseFov = inCockpit || view === 'rear' ? 72 : 68 + Math.min(16, s2.speed * cam.fovPerMs);
+    const baseFov = inCockpit || view === 'rear' ? 72 : view === 'flyby' ? flybyFov : 68 + Math.min(16, s2.speed * cam.fovPerMs);
     const wantFov = baseFov * zoom;
     if (Math.abs(camera.fov - wantFov) > 0.05) {
       camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 8);
@@ -629,18 +748,24 @@ function update(dt) {
       fov: camera.fov, autopilot, timeScale, brightness: hudBright, declutter,
       flash: flashT > 0 ? flashText : '',
       hudCfg: { ...def.hud, apLabel: def.kind === 'jet' ? 'AP ALT' : (def.kind === 'ppg' ? 'CRUISE HOLD' : 'AP ALT+SPD') },
-      trim: s2.trim, assist: s2.assist && !autopilot,
+      trim: s2.trim, assist: s2.assist && !autopilot, overlay: hudOverlay[def.id] ?? !def.hud.classic,
       wing: def.kind === 'ppg' ? { brakeL: s2.brakeL, brakeR: s2.brakeR, bar: s2.speedBar, collapse: s2.collapse, collapseL: s2.collapseL, collapseR: s2.collapseR, lineG: s2.lineG } : null,
       label: def.label,
     }, dt);
 
-    if (view === 'cockpit' && vis.gaugeTexture) {
-      craft.gaugePanel.update({ speedKt, altFt, heading, pitchDeg, rollDeg, vsiFpm, mach: s2.mach, ab: s2.ab, throttle: s2.throttle });
+    // turn rate (rad/s about the vertical, + = left) and the slip ball, for the turn coordinator
+    const turnRate = qRotate(s2.q, s2.omega).y;
+    const slipBall = clamp(velB.x / (Math.abs(velB.z) + 5) * 8, -1, 1);
+    craft.gaugePanel.tick({ throttle: s2.throttle, speedKt, dead: s2.crashed }, dt);
+    gaugeT += dt;
+    if (view === 'cockpit' && vis.gaugeTexture && gaugeT >= 1 / 30) {      // ~30 Hz: repainting the panel canvas and re-uploading it every frame doubled the CPU cost of the cockpit view
+      gaugeT = 0;
+      craft.gaugePanel.update({ speedKt, altFt, heading, pitchDeg, rollDeg, vsiFpm, mach: s2.mach, ab: s2.ab, throttle: s2.throttle, turn: turnRate, slip: slipBall });
       vis.gaugeTexture.needsUpdate = true;
     }
 
-    const viewName = { cockpit: def.kind === 'ppg' ? 'PILOT' : 'COCKPIT', hud: 'HUD', rear: 'REAR', chase: 'CHASE', side: 'SIDE' }[view];
-    const gearTag = def.kind === 'jet' ? ` · GEAR ${s2.gearDown ? 'DN' : 'UP'}` : ` · ${def.label}`;
+    const viewName = view === 'cockpit' && def.kind === 'ppg' ? 'PILOT' : VIEW_NAMES[view];
+    const gearTag = def.kind === 'jet' || def.hud.gear ? ` · GEAR ${s2.gearDown ? 'DN' : 'UP'}` : ` · ${def.label}`;
     const fuelTag = s2.fuel !== undefined ? ` · FUEL ${Math.round(Math.max(0, s2.fuelFrac) * 100)}%` : '';
     ui.setTopRight(`${viewName}${gearTag}${fuelTag}${timeScale > 1 ? ` · TIME x${timeScale}` : ''} · ${lastMode === 'ground' ? def.groundTag : 'EN ROUTE'}`);
   }
@@ -686,7 +811,9 @@ function update(dt) {
   // ALT+Q: quit to the menu
   if (input.pressed('KeyQ', { alt: true }) && state !== 'menu') goMenu();
 
-  if (state === 'paused') {
+  if (state === 'crashed' || state === 'menu') {
+    audio.quiet();
+  } else if (state === 'paused') {
     audio.update({ throttle: 0, speed: 0, onGround: true, airborne: false, engine: def.audio });
   } else if (state === 'fly') {
     audio.update({

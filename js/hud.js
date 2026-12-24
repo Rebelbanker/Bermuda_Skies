@@ -1,6 +1,8 @@
 // On-screen HUD (canvas overlay) + 3D cockpit instrument panel (canvas texture).
 // Units: knots / feet / ft-min, the way it's done in the real world.
 
+import { sixPack, EngineSim } from './gauges.js';
+
 const MS_TO_KT = 1.94384;
 const M_TO_FT = 3.28084;
 const MS_TO_FPM = 196.85;
@@ -145,7 +147,10 @@ export class HUD {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
     ctx.textBaseline = 'middle';
-    if (s.view === 'cockpit' || s.view === 'hud') this.drawFighterHUD(s);
+    // F1 with the overlay off (Y; the default for the Goose, Clipper, ultralight and paraglider, which read their own steam
+    // gauges): only the lite overlay (hints, warnings, status). F2 is always the full HUD
+    if (s.view === 'cockpit' && s.overlay === false) this.drawCockpitLite(s);
+    else if (s.view === 'cockpit' || s.view === 'hud') this.drawFighterHUD(s);
     else this.drawStrip(s);
   }
 
@@ -452,6 +457,53 @@ export class HUD {
   }
 
   // ---------------------------------------------------------------------------
+  // Cockpit view of the period aircraft: no HUD symbology, just what a real cockpit would also tell you
+  // (warnings, the guidance hint, a small status line); the numbers are on the steam gauges.
+  // ---------------------------------------------------------------------------
+  drawCockpitLite(s) {
+    const ctx = this.ctx, w = this.w, h = this.h;
+    const blink = (Math.sin(this.t * 7) + 1) / 2 > 0.5;
+    const fs = Math.max(12, Math.round(Math.min(h * 0.021, w * 0.014)));
+    const mono = '"SF Mono", Menlo, Consolas, monospace';
+    ctx.save();
+    ctx.textBaseline = 'middle';
+    // status tags, bottom left
+    const hc = s.hudCfg || {};
+    const tags = [`THR ${Math.round((s.throttle || 0) * 100)}%`];
+    if (hc.gear) tags.push(s.gearDown ? 'WHEELS DN' : 'WHEELS UP');
+    if (s.trim != null) tags.push(trimText(s));
+    if (s.wing) {
+      if (s.wing.brakeL > 0.02 || s.wing.brakeR > 0.02) tags.push(`BRK ${Math.round(s.wing.brakeL * 100)}/${Math.round(s.wing.brakeR * 100)}`);
+      if (s.wing.bar > 0.02) tags.push(`BAR ${Math.round(s.wing.bar * 100)}%`);
+    }
+    if (s.brakeOn && s.onGround) tags.push('BRAKES');
+    if (hc.mach) tags.push(`M ${Math.max(0, s.mach || 0).toFixed(2)}`);
+    if ((s.ab || 0) > 0.5) tags.push('AB');
+    if (s.autopilot) tags.push(hc.apLabel ? hc.apLabel.split(' ')[0] : 'AP');
+    else if (s.assist) tags.push('ASSIST');
+    if (s.timeScale > 1) tags.push(`TIME x${s.timeScale}`);
+    ctx.font = `bold ${Math.round(fs * 0.9)}px ${mono}`;
+    const str = tags.join('  ·  '), tw = ctx.measureText(str).width + fs * 1.4;
+    ctx.fillStyle = 'rgba(8,14,18,0.5)'; rr(ctx, fs * 0.8, h - fs * 2.6, tw, fs * 1.8, fs * 0.5); ctx.fill();
+    ctx.fillStyle = 'rgba(214,236,224,0.92)'; ctx.textAlign = 'left';
+    ctx.fillText(str, fs * 1.5, h - fs * 1.7);
+    // warnings in the middle of the glass
+    ctx.textAlign = 'center';
+    const warn = warningText(s);
+    if (warn && blink) { ctx.fillStyle = 'rgba(255,90,80,0.95)'; ctx.font = `bold ${Math.round(fs * 2)}px ${mono}`; ctx.fillText(warn, w / 2, h * 0.3); }
+    if (s.pullUp && blink) { ctx.fillStyle = 'rgba(255,90,80,0.95)'; ctx.font = `bold ${Math.round(fs * 2)}px ${mono}`; ctx.fillText('PULL UP', w / 2, h * 0.38); }
+    if (s.flash) { ctx.fillStyle = 'rgba(214,255,226,0.95)'; ctx.font = `bold ${Math.round(fs * 1.2)}px ${mono}`; ctx.fillText(s.flash, w / 2, h * 0.22); }
+    if (s.landed) { ctx.fillStyle = 'rgba(214,255,226,0.95)'; ctx.font = `bold ${Math.round(fs * 1.2)}px ${mono}`; ctx.fillText('LANDED', w / 2, h * 0.3); }
+    if (s.hint) {                                                           // the guidance hint along the top, as in the other views
+      ctx.font = `${Math.round(fs * 0.95)}px ${mono}`;
+      const hw = ctx.measureText(s.hint).width + fs * 1.6;
+      ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(w / 2 - hw / 2, fs * 0.5, hw, fs * 1.7);
+      ctx.fillStyle = 'rgba(220,255,230,0.92)'; ctx.fillText(s.hint, w / 2, fs * 1.35);
+    }
+    ctx.restore();
+  }
+
+  // ---------------------------------------------------------------------------
   // External views (F3 rear, F5 chase, F6 side): compact instrument strip
   // ---------------------------------------------------------------------------
   drawStrip(s) {
@@ -543,7 +595,12 @@ export class GaugePanel {
     this.ctx = canvas.getContext('2d');
     this.W = canvas.width;
     this.H = canvas.height;
+    // period cockpits: cfg.steam = { asi: {...}, vsiMax, cols, rows, order, engine: {...} } paints steam gauges
+    this.eng = cfg && cfg.steam && cfg.steam.engine ? new EngineSim(1, cfg.steam.engine) : null;
   }
+
+  // engine dial behaviour: stepped every frame (cockpit or not) so the needles do not start from zero when you look in
+  tick(s, dt) { if (this.eng) this.eng.step(s.throttle || 0, dt, (s.speedKt || 0) / 1.94384, !!s.dead); }
 
   _gaugeFrame(i, label) {
     const ctx = this.ctx;
@@ -585,6 +642,12 @@ export class GaugePanel {
 
   update(s) {
     const ctx = this.ctx;
+    if (this.cfg.steam) {
+      const S = this.cfg.steam;
+      const e = this.eng;
+      sixPack(ctx, this.W, this.H, { ...s, eng: e ? { rpm: e.rpm, cht: e.cht, map: e.map, oilP: e.oilP } : null }, S, S.cols, S.rows, S.order);
+      return;
+    }
     ctx.clearRect(0, 0, this.W, this.H);
     ctx.fillStyle = '#0d1016';
     ctx.fillRect(0, 0, this.W, this.H);

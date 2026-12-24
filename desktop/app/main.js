@@ -25,7 +25,15 @@ function createWindow() {
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false },
   });
-  Menu.setApplicationMenu(null);
+  // Windows: no menu bar. macOS: keep the standard app and window menus, or Cmd+Q / Cmd+H / Cmd+M and Ctrl+Cmd+F stop
+  // working (the menu is where macOS looks for them). No reload item: an accidental reload would end the flight.
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { label: 'View', submenu: [{ role: 'togglefullscreen' }] },
+      { role: 'windowMenu' },
+    ]));
+  } else Menu.setApplicationMenu(null);
   win.once('ready-to-show', () => win.show());
   // BS_DELAY (ms) is only used by the automated test so it can attach before the game starts.
   setTimeout(() => win.loadURL('app://game/index.html'), Number(process.env.BS_DELAY || 0));

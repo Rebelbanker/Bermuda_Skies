@@ -12,6 +12,7 @@
 // Add ?nopost to the URL to skip this module entirely (the old direct-to-screen path).
 
 import * as THREE from 'three';
+import { createAdaptive } from './adaptive.js';
 
 export const PRESETS = {
   high:   { dprCap: 2,   msaa: 4, bloomLevels: 5, bloom: 0.55, shadows: true,  shadowSize: 2048, clouds: 1.0, life: 1.0, particles: 1.0, glare: 1.0, detail: 1.0 },
@@ -235,10 +236,16 @@ export function createPost(renderer, scene, camera, { quality = 'high', sunDir =
   const sz0 = renderer.getSize(new THREE.Vector2());
   let cssW = Math.max(2, sz0.x), cssH = Math.max(2, sz0.y), dyn = 1;     // dyn = adaptive render scale (0.55 .. 1)
   const target = new THREE.Vector2();
+  let sizedW = 0, sizedH = 0, sizedDpr = 0;
   function applySize() {
     const dpr = Math.min(window.devicePixelRatio || 1, Q.dprCap);
-    renderer.setPixelRatio(dpr);
-    renderer.setSize(cssW, cssH);
+    // renderer.setSize() rewrites canvas.width/height, which resets the drawing buffer (a swapchain rebuild on D3D11) even
+    // for the same value. A render-scale change only needs the offscreen targets resized, so leave the canvas alone then.
+    if (dpr !== sizedDpr || cssW !== sizedW || cssH !== sizedH) {
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(cssW, cssH);
+      sizedDpr = dpr; sizedW = cssW; sizedH = cssH;
+    }
     renderer.getDrawingBufferSize(target);
     const w = Math.max(2, Math.round(target.x * dyn)), h = Math.max(2, Math.round(target.y * dyn));
     if (sceneRT.samples !== Q.msaa) { sceneRT.dispose(); sceneRT = new THREE.WebGLRenderTarget(w, h, rtOpts(Q.msaa)); }
@@ -254,9 +261,9 @@ export function createPost(renderer, scene, camera, { quality = 'high', sunDir =
   function setSize(w, h) { cssW = w; cssH = h; applySize(); }
   applySize();
 
-  // ---- adaptive resolution
-  let refresh = 1 / 60, dtHist = [], avgDt = 1 / 60, slowFrames = 0, fastFrames = 0, adaptive = true, calibrated = false, calibN = 0;
-  const dtSamples = [];
+  // ---- adaptive resolution (the logic lives in adaptive.js so it can be tested; see the notes there)
+  let refresh = 1 / 60, adaptive = true, calibrated = false, floorFrames = 0, autoSteps = 0;
+  const ctl = createAdaptive(refresh), dtSamples = [];
   function snapRefresh(dt) {
     const rates = [240, 165, 144, 120, 90, 75, 60, 50, 48, 30];
     const hz = 1 / dt;
@@ -266,29 +273,36 @@ export function createPost(renderer, scene, camera, { quality = 'high', sunDir =
   }
   function adapt(rawDt, active) {
     if (!adaptive || !active || rawDt > 0.2 || rawDt <= 0) return;
-    avgDt += (rawDt - avgDt) * 0.05;
     if (!calibrated) {                         // learn the display refresh interval from the first second or so
       dtSamples.push(rawDt);
       if (dtSamples.length >= 90) {
-        dtSamples.sort((a, b) => a - b);
-        refresh = snapRefresh(dtSamples[Math.floor(dtSamples.length * 0.25)]);
+        dtSamples.sort((x, y) => x - y);
+        // a machine that cannot keep up would otherwise "measure" its own slow frames as the display rate (30-48 Hz) and
+        // never lower the resolution: no display we target is slower than 60 Hz, so that is the slowest refresh assumed
+        refresh = Math.min(1 / 60, snapRefresh(dtSamples[Math.floor(dtSamples.length * 0.25)]));
+        ctl.reset(refresh);
         calibrated = true;
       }
       return;
     }
-    if (avgDt > refresh * 1.28) { slowFrames++; fastFrames = 0; } else if (avgDt < refresh * 1.12) { fastFrames++; slowFrames = 0; } else { slowFrames = fastFrames = 0; }
-    if (slowFrames > 40 && dyn > 0.55) { dyn = Math.max(0.55, dyn - 0.06); slowFrames = 0; applySize(); }
-    else if (fastFrames > 300 && dyn < 1) { dyn = Math.min(1, dyn + 0.04); fastFrames = 0; applySize(); }
+    if (ctl.update(rawDt)) { dyn = ctl.dyn; applySize(); }
+    // still too slow at the lowest render scale for ~4 s: drop one quality preset (high -> medium -> low), never back up
+    // by itself (K still cycles them by hand). For modest PCs and integrated graphics.
+    if (dyn <= 0.551 && ctl.avgDt > refresh * 1.28) floorFrames++; else floorFrames = 0;
+    if (floorFrames > 240 && autoSteps < 2 && PRESET_ORDER.indexOf(presetName) < PRESET_ORDER.length - 1) {
+      floorFrames = 0; autoSteps++;
+      setQuality(PRESET_ORDER[PRESET_ORDER.indexOf(presetName) + 1], true);
+    }
   }
 
   // ---- quality
-  function setQuality(name) {
+  function setQuality(name, auto = false) {
     if (!PRESETS[name]) return;
     presetName = name;
     Object.assign(Q, PRESETS[name]);
-    dyn = 1; slowFrames = fastFrames = 0;
+    dyn = 1; floorFrames = 0; ctl.reset(refresh);
     applySize();
-    for (const f of listeners) f(Q, name);
+    for (const f of listeners) f(Q, name, auto);
   }
 
   // ---- per-frame
@@ -361,7 +375,7 @@ export function createPost(renderer, scene, camera, { quality = 'high', sunDir =
     get scale() { return dyn; },
     get refresh() { return calibrated ? 1 / refresh : 0; },
     get width() { return sceneRT.width; }, get height() { return sceneRT.height; },
-    set adaptive(v) { adaptive = !!v; if (!adaptive) { dyn = 1; applySize(); } },
+    set adaptive(v) { adaptive = !!v; if (!adaptive) { dyn = 1; ctl.reset(); applySize(); } },
     onQuality(f) { listeners.push(f); },
   };
 }

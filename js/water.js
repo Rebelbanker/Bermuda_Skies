@@ -19,6 +19,10 @@ import { CLS } from './world.js';
 import { edt } from '../tools/bake-lib.mjs';
 import { DISPLAY_A } from './post.js';
 import { buildSeabed, DEPTH_MAX, SWELL_H0 } from './seabed.js';
+import { WIND_DIR, downwindRotated } from './wind.js';
+import { OceanWake } from './wake.js';
+
+const v4 = (d, wl, a) => `vec4(${d.x.toFixed(4)}, ${d.z.toFixed(4)}, ${wl.toFixed(1)}, ${a.toFixed(2)})`;
 
 const SWELL_MAX = 2.4;     // m: swell byte 255 = this significant height
 const CHOP_MAX = 0.9;      // m: chop byte 255
@@ -137,10 +141,10 @@ const GLSL_COMMON = /* glsl */`
   const vec4 SW0 = vec4(-0.2079, -0.9781, 96.0, 0.52);
   const vec4 SW1 = vec4(-0.5000, -0.8660, 61.0, 0.30);
   const vec4 SW2 = vec4( 0.1736, -0.9848, 43.0, 0.18);
-  // wind chop — travels towards the north-east
-  const vec4 CH0 = vec4(0.8192, -0.5736, 13.0, 0.50);
-  const vec4 CH1 = vec4(0.9397, -0.3420, 7.4, 0.30);
-  const vec4 CH2 = vec4(0.5736, -0.8192, 4.3, 0.20);
+  // wind chop — travels downwind (js/wind.js), a few degrees either side of it
+  const vec4 CH0 = ${v4(downwindRotated(-8), 13.0, 0.50)};
+  const vec4 CH1 = ${v4(downwindRotated(14), 7.4, 0.30)};
+  const vec4 CH2 = ${v4(downwindRotated(-22), 4.3, 0.20)};
   const vec4 RP0 = vec4(0.3420, 0.9397, 1.9, 0.6);
   const vec4 RP1 = vec4(-0.8660, 0.5000, 1.2, 0.4);
 
@@ -189,7 +193,8 @@ const VERT = /* glsl */`
 const FRAG = /* glsl */`
   uniform float time; uniform vec3 sunDir; uniform vec3 fogColor; uniform float fogDensity;
   uniform sampler2D seaTex0; uniform sampler2D seaTex1; uniform sampler2D shoreTex; uniform sampler2D seaTex3; uniform sampler2D seaTex4; uniform float satMix; uniform vec4 wreck[WRN];
-  uniform vec4 sbox; uniform vec4 fbox; uniform int bedIters; uniform float quality;
+  uniform vec4 sbox; uniform vec4 fbox; uniform int bedIters; uniform float quality; uniform float foamGain;
+  uniform sampler2D wakeTex; uniform vec4 wakeInfo; uniform vec2 wakeCenter;   // interactive wake field (js/wake.js): R height, G foam
   varying vec3 vWorld; varying float vR;
   ${GLSL_COMMON}
 
@@ -230,8 +235,9 @@ const FRAG = /* glsl */`
     float chEff = min(CHMAX * pow(chN, 1.5) + surf * 0.35, 0.45 * D0 + 0.05);       // calm water stays glassy, open water gets choppy fast
     float fp = max(length(dFdx(p)), length(dFdy(p)));
     // domain warp so the wave trains never look like ruled lines
-    vec2 pw = p + (vec2(vn(p * 0.011 + time * 0.01), vn(p * 0.011 + 41.0)) - 0.5) * 36.0;
-    vec2 pc = p + (vec2(vn(p * 0.05 + time * 0.03), vn(p * 0.05 + 17.0)) - 0.5) * 16.0;
+    vec2 pw = p + (vec2(vn(p * 0.011 + time * 0.01), vn(p * 0.011 + 41.0)) - 0.5) * 22.0;
+    // (a warp of a few metres at a slow scale: bends the chop crests gently; a bigger one scrambles the phases into fingerprint swirls)
+    vec2 pc = p + (vec2(vn(p * 0.018 + time * 0.01), vn(p * 0.018 + 17.0)) - 0.5) * 4.5;
     vec2 g = vec2(0.0);
     float hS = waveTrainLod(SW0, pw, time, swEff * 0.5, fp, g) + waveTrainLod(SW1, pw, time, swEff * 0.5, fp, g) + waveTrainLod(SW2, pw, time, swEff * 0.5, fp, g);
     g *= 3.4;                            // artistic: real swell slopes are only ~3 degrees, far too subtle to read from the air
@@ -241,6 +247,22 @@ const FRAG = /* glsl */`
     vec2 gr = vec2(0.0);
     waveTrainLod(RP0, p, time * 1.3, 0.010, fp, gr); waveTrainLod(RP1, p, time * 1.1, 0.008, fp, gr);
     g += gr;
+    // ---- interactive wake: ripples, bow wave and prop wash around the aircraft (world-fixed wrap-around field)
+    float wkW = 0.0, wkF = 0.0, wkS = 0.0;
+    if (wakeInfo.z > 0.5) {
+      vec2 wuv = p * wakeInfo.x;
+      wkW = 1.0 - smoothstep(0.62, 0.95, max(abs(p.x - wakeCenter.x), abs(p.y - wakeCenter.y)) * wakeInfo.x * 2.0);
+      if (wkW > 0.002) {
+        float e = wakeInfo.y * wakeInfo.x;
+        vec4 wc = texture2D(wakeTex, wuv);
+        float hl = texture2D(wakeTex, wuv - vec2(e, 0.0)).r, hr = texture2D(wakeTex, wuv + vec2(e, 0.0)).r;
+        float hd = texture2D(wakeTex, wuv - vec2(0.0, e)).r, hu = texture2D(wakeTex, wuv + vec2(0.0, e)).r;
+        vec2 wg = vec2(hr - hl, hu - hd) / (2.0 * wakeInfo.y);
+        g += wg * 3.2 * wkW;
+        wkS = length(wg) * wkW;
+        wkF = wc.g * wkW;
+      }
+    }
     vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
     N = normalize(mix(N, vec3(0.0, 1.0, 0.0), smoothstep(3000.0, 14000.0, dist)));
 
@@ -323,12 +345,19 @@ const FRAG = /* glsl */`
       satC += vec3(1.0, 0.96, 0.8) * caustic(q, time) * cz * 0.10 * exp(-D * 0.07);
       // the satellite's open-ocean navy is darker than the eye sees over a deep sea: keep a touch of the model's cobalt
       satC = mix(satC, cobalt * 1.05, 0.2 * smoothstep(60.0, 160.0, D));
+      // the open Atlantic seen from 100 ft is a saturated deep blue, not the near-black of the satellite's atmospheric correction
+      satC = mix(satC, vec3(0.03, 0.20, 0.44), 0.6 * smoothstep(14.0, 80.0, D));
       satC = mix(satC, vec3(0.03, 0.07, 0.09), wr * 0.8 * exp(-D * 0.02));
       col = mix(col, satC * diffuse, satMix * (0.92 + 0.06 * smoothstep(400.0, 4000.0, dist)));
     }
 
+    // ---- enclosed harbour / sound water: the Sentinel colour is very dark over the turbid, grassy bottom; real aerial photos
+    // show a clear green-teal over the shallows, deepening to blue in the channels
+    float harbT = turb * (1.0 - smoothstep(9.0, 26.0, D)) * (1.0 - smoothstep(1500.0, 9000.0, dist) * 0.5);
+    col = mix(col, vec3(0.06, 0.40, 0.42) * diffuse, harbT * 0.38);
+
     // ---- Sargasso Sea: golden-brown sargassum weed in wind-aligned streaks on the deep water off the platform
-    vec2 wq = vec2(dot(p, vec2(0.5736, 0.8192)), dot(p, vec2(0.8192, -0.5736)));      // along / across the wind
+    vec2 wq = vec2(dot(p, vec2(${(-WIND_DIR.z).toFixed(4)}, ${WIND_DIR.x.toFixed(4)})), dot(p, vec2(${WIND_DIR.x.toFixed(4)}, ${WIND_DIR.z.toFixed(4)})));      // along / across the wind
     float weedW = smoothstep(45.0, 130.0, D) * (1.0 - smoothstep(3000.0, 9000.0, dist)) * (1.0 - smoothstep(2.0, 7.0, fp)) * quality;
     if (weedW > 0.01) {
       float lane = vn(vec2(wq.x * 0.0030, wq.y * 0.016) + 7.0);
@@ -351,10 +380,15 @@ const FRAG = /* glsl */`
     vec2 fuv = (p - fbox.xy) * fbox.zw;
     float inBox = step(0.0, fuv.x) * step(fuv.x, 1.0) * step(0.0, fuv.y) * step(fuv.y, 1.0);
     float dShore = texture2D(shoreTex, fuv).r * 120.0;
-    float wash = mix(2.2, 62.0, sSea * sSea);            // sheltered harbours: a thin faint lap, not a white band (aerial photos show none)
+    // Exposure: calm, sheltered water (Hamilton Harbour, the Great Sound, Castle Harbour, the north lagoon) has NO breaking
+    // foam at all; the whitewash only builds up as swell / surf reaches the shore (south shore, outer reefs).
+    float expo = smoothstep(0.10, 0.42, sSea);
+    float wash = mix(3.0, 62.0, sSea * sSea);
     float f = (1.0 - clamp(dShore / wash, 0.0, 1.0)) * inBox;
     float lap = 0.5 + 0.5 * sin(dShore * mix(0.55, 0.22, sSea) - time * mix(0.9, 2.6, sSea) + vn(p * 0.05) * 6.0);
-    foam = max(foam, (smoothstep(0.55, 0.95, f) + 0.6 * smoothstep(0.08, 0.7, f) * lap) * mix(0.4, 1.0, sSea));
+    foam = max(foam, (smoothstep(0.55, 0.95, f) + 0.6 * smoothstep(0.08, 0.7, f) * lap) * mix(0.4, 1.0, sSea) * expo);
+    // calm shores: only a faint, translucent lighter rim where the water laps the rock (never white)
+    float calmRim = (1.0 - smoothstep(0.0, 1.8, dShore)) * inBox * (1.0 - expo) * (0.55 + 0.45 * lap);
     // surf: breaking lines marching shoreward across the surf zone, plus boiling whitewater
     float nz = vn(p * 0.045 + vec2(time * 0.05, -time * 0.03));
     // each wave has its own spacing, strength and break-up so the lines never look like a comb
@@ -384,14 +418,22 @@ const FRAG = /* glsl */`
     }
     // white caps on rough open water
     float crest = hS / (swEff * 0.69 + 0.001);
-    float caps = smoothstep(0.50 - 0.2 * swell01, 0.9, crest) * smoothstep(0.38, 0.62, swell01) * smoothstep(0.42, 0.7, vn(p * 0.09 + time * 0.1));
+    float caps = smoothstep(0.62 - 0.2 * swell01, 0.95, crest) * smoothstep(0.42, 0.7, swell01) * smoothstep(0.46, 0.74, vn(p * 0.07 + time * 0.1));
     float streak = vn(vec2(wq.x * 0.028 + time * 0.12, wq.y * 0.11));
-    float chopCaps = smoothstep(0.68, 0.84, streak) * smoothstep(0.45, 0.85, chN) * smoothstep(0.0, 0.5, hC / (chEff * 0.3 + 0.001) + 0.3) * (1.0 - smoothstep(400.0, 3500.0, dist));
-    foam = max(foam, max(caps * 0.9, chopCaps * 0.55));
+    float chopCaps = smoothstep(0.74, 0.88, streak) * smoothstep(0.45, 0.85, chN) * smoothstep(0.0, 0.5, hC / (chEff * 0.3 + 0.001) + 0.3) * (1.0 - smoothstep(400.0, 3500.0, dist));
+    foam = max(foam, max(caps * 0.8, chopCaps * 0.45));
     foam *= 1.0 - smoothstep(9000.0, 24000.0, dist);
-    float foamT = smoothstep(0.30, 0.52, foam);
+    if (wkW > 0.002) {
+      // aerated water: the wake is paler and greener than the sea around it, with white foam that breaks up into cells
+      float fb = wkF * (0.62 + 0.75 * vn(p * 0.9 + vec2(time * 0.2, -time * 0.15)) * (0.6 + 0.4 * vn(p * 2.3)));
+      float crestF = smoothstep(0.14, 0.30, wkS) * 0.9;                // steep, bunched crests of the V wake / bow wave
+      foam = max(foam, max(smoothstep(0.26, 0.62, fb) * 0.85, crestF));
+      col = mix(col, col * 1.12 + vec3(0.02, 0.07, 0.06), clamp(wkF * 1.4, 0.0, 1.0) * 0.5);
+    }
+    float foamT = smoothstep(0.30, 0.52, foam) * foamGain;
     vec3 foamCol = mix(vec3(0.78, 0.92, 0.95), vec3(0.99, 1.0, 1.0), smoothstep(0.25, 0.75, vn(p * 0.3 + vec2(time * 0.2, 0.0)) * 0.6 + foam * 0.5));
     col = mix(col, foamCol * (0.92 + 0.08 * diffuse), foamT * 0.95);
+    col = mix(col, col * 0.7 + vec3(0.10, 0.20, 0.19), calmRim * 0.35);
 
     float fogF = 1.0 - exp(-(fogDensity * dist) * (fogDensity * dist));
     gl_FragColor = vec4(mix(col, fogColor, fogF), ${DISPLAY_A});   // alpha 0 = display-referred (post.js composite passes it through)
@@ -403,6 +445,7 @@ export function buildOcean(scene, w, opts = {}) {
   const { sunDir, fogColor, fogDensity, lowq = false } = opts;
   const sb = buildSeabed(w);
   const tx = makeSeaTextures(w, sb);
+  const wake = new OceanWake();
   const geo = lowq ? seaGeometry(96, 128, 3.0, 70000) : seaGeometry(144, 224, 2.5, 70000);
   // surveyed wrecks: (x, z, heading, length m). Heading and length are not surveyed, so they are made up per wreck from its name.
   const wl = (w.nav && w.nav.wrecks) ? w.nav.wrecks : [];
@@ -422,6 +465,8 @@ export function buildOcean(scene, w, opts = {}) {
       seaTex0: { value: tx.tex0 }, seaTex1: { value: tx.tex1 }, shoreTex: { value: tx.tex2 }, seaTex3: { value: tx.tex3 }, seaTex4: { value: tx.tex4 }, satMix: { value: tx.satMix }, wreck: { value: wreck },
       sbox: { value: tx.sbox }, fbox: { value: tx.fbox },
       bedIters: { value: lowq ? 2 : 4 }, quality: { value: lowq ? 0.0 : 1.0 },
+      wakeTex: wake.uniforms.wakeTex, wakeInfo: wake.uniforms.wakeInfo, wakeCenter: wake.uniforms.wakeCenter,
+      foamGain: { value: typeof location !== 'undefined' && /[?&]nofoam\b/.test(location.search) ? 0 : 1 },
     },
     vertexShader: VERT,
     fragmentShader: FRAG,
@@ -430,5 +475,5 @@ export function buildOcean(scene, w, opts = {}) {
   ocean.frustumCulled = false;
   ocean.renderOrder = -1;
   scene.add(ocean);
-  return { mesh: ocean, seabed: sb, material: mat, stats: sb.stats, set time(t) { mat.uniforms.time.value = t; } };
+  return { mesh: ocean, wake, seabed: sb, material: mat, stats: sb.stats, set time(t) { mat.uniforms.time.value = t; } };
 }

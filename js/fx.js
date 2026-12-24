@@ -150,11 +150,20 @@ const SPEC = {
   },
   // the Lightning: two Avons one above the other, a big delta wing, tall mains
   lightning: {
-    nozzles: [[0, 0.30, 9.0], [0, -0.38, 9.0]], tips: [[5.3, -0.5, 6.0], [-5.3, -0.5, 6.0]], sprayH: 24, sprayW: 1.8, dustSize: 2.2,
+    nozzles: [[0, 0.22, 8.6], [0, -0.58, 8.6]], tips: [[5.3, -0.4, 5.9], [-5.3, -0.4, 5.9]], sprayH: 24, sprayW: 1.8, dustSize: 2.2,
     mains: [[1.85, -2.1, 2.5], [-1.85, -2.1, 2.5]], flame: 1.45, puff: { w: 3.4, z0: 1.5, z1: 5.0 },
   },
   ultralight: { exhaust: [0.28, -0.42, -2.0], sprayH: 7, sprayW: 0.9, dustSize: 0.7, mains: [[0.55, -1.0, -0.6], [-0.55, -1.0, -0.6]] },
   ppg: { exhaust: [0.12, 0.15, 0.95], sprayH: 3.6, sprayW: 0.5, dustSize: 0.45, mains: [[0.0, -1.6, 0.0]] },
+  // the seaplanes: radial exhausts, a bow wave and chine spray on the water, a rooster tail aft (body frame; origin on the keel)
+  goose: {
+    exhausts: [[2.55, 1.85, -3.4], [-2.55, 1.85, -3.4]], sprayH: 9, sprayW: 1.4, dustSize: 1.0, mains: [[1.85, -0.5, -1.45], [-1.85, -0.5, -1.45]],
+    bow: [[0.35, 0.1, -5.7], [-0.35, 0.1, -5.7]], chine: [[1.0, 0.1, -3.2], [-1.0, 0.1, -3.2], [1.0, 0.1, -0.8], [-1.0, 0.1, -0.8]], tail: [[0, 0.2, 2.8]], scale: 1,
+  },
+  clipper: {
+    exhausts: [[6.0, 5.2, -4.4], [-6.0, 5.2, -4.4], [12.6, 5.6, -4.2], [-12.6, 5.6, -4.2]], sprayH: 22, sprayW: 3.5, dustSize: 2.0, mains: [[1.8, 0, -1.5], [-1.8, 0, -1.5]],
+    bow: [[0.7, 0.1, -13.4], [-0.7, 0.1, -13.4]], chine: [[2.0, 0.1, -9.0], [-2.0, 0.1, -9.0], [2.0, 0.1, -3.0], [-2.0, 0.1, -3.0], [4.8, 0.1, -3.2], [-4.8, 0.1, -3.2]], tail: [[0, 0.3, 7.0]], scale: 2.1,
+  },
 };
 
 export function createAircraftFx(fx, craft) {
@@ -168,6 +177,7 @@ export function createAircraftFx(fx, craft) {
     tmp.x = p.x + r.x; tmp.y = p.y + r.y; tmp.z = p.z + r.z;
     return tmp;
   };
+  let exhaustTurn = 0;                                   // which engine the next exhaust puff comes from
   const count = (key, rate, dt) => {                    // fractional emission counter
     acc[key] += rate * dt * fx.share;
     const n = Math.floor(acc[key]); acc[key] -= n; return n;
@@ -236,11 +246,49 @@ export function createAircraftFx(fx, craft) {
       // ---- PISTON / TWO-STROKE exhaust puffs (ultralight, paraglider)
       if (kind !== 'jet' && !s.crashed) {
         const thr = s.throttle || 0;
-        const ne = count('exh', thr * (kind === 'ppg' ? 22 : 16), dt);
+        const nEng = spec.exhausts ? spec.exhausts.length : 1;
+        const ne = count('exh', thr * (kind === 'ppg' ? 22 : kind === 'seaplane' ? 12 * nEng : 16), dt);   // 12 puffs/s per engine
         for (let i = 0; i < ne; i++) {
-          const o = toWorld(q, p, spec.exhaust);
+          // a rotating engine index: with one or two puffs a frame, i % n always restarted at engine 0, so only ONE engine smoked
+          const o = toWorld(q, p, spec.exhausts ? spec.exhausts[(exhaustTurn++) % nEng] : spec.exhaust);
           fx.puff({ x: o.x, y: o.y, z: o.z, vx: v.x * 0.55 - fwd.x * 3 + rnd(0.4), vy: v.y * 0.55 - fwd.y * 3 + 0.2 + rnd(0.4), vz: v.z * 0.55 - fwd.z * 3 + rnd(0.4),
             life: 1.0 + R() * 0.6, s0: 0.1, s1: kind === 'ppg' ? 0.55 : 0.75, r: 0.74, g: 0.76, b: 0.82, a: 0.2 + thr * 0.1, drag: 1.6, grav: -0.4 });
+        }
+      }
+
+      // ---- SEAPLANE on the water: bow wave, chine spray along the hull, a rooster tail and a foam wake
+      if (kind === 'seaplane' && s.afloat && speed > 1.2) {
+        const sc = spec.scale || 1;
+        const hl = Math.hypot(fwd.x, fwd.z) || 1;
+        const hx = fwd.x / hl, hz = fwd.z / hl, sx = hz, sz = -hx;                // heading and right-hand vectors on the water
+        const u = Math.min(1, speed / 11);                                         // the hump: most spray while ploughing through it
+        const plough = Math.min(1, speed / 9) * (speed > 22 ? Math.max(0.35, 1 - (speed - 22) / 30) : 1);
+        const nb = count('spray', plough * 150 * sc * 0.6, dt);
+        for (let i = 0; i < nb; i++) {
+          const src = spec.bow[i % spec.bow.length], sd = Math.sign(src[0]) || 1;
+          const o = toWorld(q, p, src);
+          fx.puff({ x: o.x, y: 0.15, z: o.z, vx: v.x * 0.35 + sx * sd * (2.5 + R() * 3) * sc * 0.6 + rnd(0.5), vy: (2.5 + R() * 3.5) * Math.sqrt(sc), vz: v.z * 0.35 + sz * sd * (2.5 + R() * 3) * sc * 0.6 + rnd(0.5),
+            life: 0.7 + R() * 0.6, s0: 0.25 * sc, s1: 1.2 * sc, r: 0.95, g: 0.99, b: 1.0, a: 0.55, drag: 1.1, grav: 7 });
+        }
+        const nc = count('chine', u * (speed > 20 ? 0.6 : 1) * 70 * sc * 0.6, dt);
+        for (let i = 0; i < nc; i++) {
+          const src = spec.chine[i % spec.chine.length], sd = Math.sign(src[0]) || 1;
+          const o = toWorld(q, p, src);
+          fx.puff({ x: o.x, y: 0.12, z: o.z, vx: v.x * 0.5 + sx * sd * (1.5 + R() * 2.5) * sc * 0.5, vy: 1.2 + R() * 2.2, vz: v.z * 0.5 + sz * sd * (1.5 + R() * 2.5) * sc * 0.5,
+            life: 0.6 + R() * 0.5, s0: 0.2 * sc, s1: 0.9 * sc, r: 0.94, g: 0.98, b: 1.0, a: 0.4, drag: 1.3, grav: 6 });
+        }
+        const nt = count('tire', u * 40 * sc * 0.6, dt);
+        for (let i = 0; i < nt; i++) {
+          const o = toWorld(q, p, spec.tail[0]);
+          fx.puff({ x: o.x + rnd(0.6 * sc), y: 0.2, z: o.z + rnd(0.6 * sc), vx: v.x * 0.55 + rnd(1.2), vy: 1.5 + R() * 3, vz: v.z * 0.55 + rnd(1.2),
+            life: 0.9 + R() * 0.7, s0: 0.3 * sc, s1: 1.4 * sc, r: 0.93, g: 0.98, b: 1.0, a: 0.35, drag: 1.0, grav: 5 });
+        }
+        // low foam wake along the track
+        const nw = count('dust', Math.min(1, speed / 6) * 26 * sc * 0.6, dt);
+        for (let i = 0; i < nw; i++) {
+          const back = (spec.tail[0][2] + R() * 4 * sc), side = rnd(0.8 * sc);
+          fx.puff({ x: p.x - hx * back + sx * side, y: 0.07, z: p.z - hz * back + sz * side, vx: rnd(0.3), vy: 0.1, vz: rnd(0.3),
+            life: 2.4 + R() * 1.5, s0: 0.5 * sc, s1: 1.8 * sc, r: 0.9, g: 0.97, b: 1.0, a: 0.2, drag: 1, grav: 0 });
         }
       }
 

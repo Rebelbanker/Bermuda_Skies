@@ -115,7 +115,15 @@ export class AudioSys {
     o.start(); o.stop(c.currentTime + 1.2);
   }
 
-  // s: {throttle, speed (m/s), onGround, airborne, ab (0..1), engine: 'jet' | 'twostroke' | 'ppg'}
+  // engine and wind fade out (the crash screen and the menu: they used to keep droning at the last in-flight level)
+  quiet() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this.engineGain.gain.setTargetAtTime(0, t, 0.35);
+    this.windGain.gain.setTargetAtTime(0, t, 0.35);
+  }
+
+  // s: {throttle, speed (m/s), onGround, airborne, ab (0..1), engine: 'jet' | 'twostroke' | 'ppg' | 'radial'}
   update(s) {
     if (!this.ready) return;
     const t = this.ctx.currentTime;
@@ -134,6 +142,21 @@ export class AudioSys {
       const wind = s.airborne ? Math.pow(Math.min(1, s.speed / vref), 2) * 0.16 : 0;
       this.windGain.gain.setTargetAtTime(wind, t, 0.15);
       this.windFilter.frequency.setTargetAtTime(300 + s.speed * 25, t, 0.2);
+      return;
+    }
+    if (s.engine === 'radial') {
+      // big air-cooled radials: a low burble, two engines beating against each other, a rush of water along the hull
+      const f = 27 + 52 * s.throttle + s.speed * 0.12;
+      this.osc1.frequency.setTargetAtTime(f, t, 0.1);
+      this.osc2.frequency.setTargetAtTime(f * 1.035, t, 0.1);
+      this.sub.frequency.setTargetAtTime(f * 0.5, t, 0.1);
+      this.engineFilter.frequency.setTargetAtTime(300 + 1500 * s.throttle, t, 0.1);
+      const idle = s.onGround && s.throttle < 0.05 ? 0.045 : 0.03;
+      this.engineGain.gain.setTargetAtTime(idle + 0.13 * s.throttle, t, 0.12);
+      const air = s.airborne ? Math.pow(Math.min(1, s.speed / 75), 2) * 0.2 : 0;
+      const hull = s.onGround ? Math.min(1, s.speed / 30) * 0.14 : 0;
+      this.windGain.gain.setTargetAtTime(Math.max(air, hull), t, 0.15);
+      this.windFilter.frequency.setTargetAtTime(300 + s.speed * 18, t, 0.2);
       return;
     }
     const ab = s.ab || 0;

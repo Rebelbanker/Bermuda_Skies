@@ -212,7 +212,7 @@ function buildSpray(scene, max) {
 }
 
 // ---------------------------------------------------------------- the pod in the scene
-export function buildWhales(scene, world, sb, depthAt, home) {
+export function buildWhales(scene, world, sb, depthAt, home, onSplash) {
   // start in the nearest 60 ft water the paraglider will fly towards (the launch heading), so the pod is in view from the beach
   const hd = (home.headingDeg ?? 80) * Math.PI / 180;
   const pod = createPod({ seed: 11, depthAt, home, prefer: Math.atan2(-Math.cos(hd), Math.sin(hd)) });
@@ -249,7 +249,7 @@ export function buildWhales(scene, world, sb, depthAt, home) {
     pod.update(dt);
     for (const e of pod.drain()) {
       if (e.type === 'blow') spray.blow(e.x, e.y, e.z, e.s);
-      else if (e.type === 'splash') spray.splash(e.x, e.z, e.s);
+      else if (e.type === 'splash') { spray.splash(e.x, e.z, e.s); if (onSplash) onSplash(e.x, e.z, e.s); }
     }
     far = d > 9000;
     group.visible = !far;

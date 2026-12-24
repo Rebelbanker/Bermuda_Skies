@@ -4,7 +4,9 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadWorldNode, CLS } from '../js/world.js';
-import { layerOfClass, buildDetailWeights, WIND } from '../js/detail.js';
+import { layerOfClass, buildDetailWeights, coastBand, WIND } from '../js/detail.js';
+import { PALETTE } from '../js/terrain.js';
+import { INTO_WIND_DEG, WIND_FROM_DEG } from '../js/wind.js';
 import { hash2, cellSlot, MAKERS, TUFT } from '../js/groundcover.js';
 
 let passed = 0, failed = 0;
@@ -18,11 +20,24 @@ check('layers: beach is sand, rock is rock, pavement is pavement', layerOfClass(
 check('layers: sea and open water get no detail', layerOfClass(CLS.SEA) === -1 && layerOfClass(CLS.WATER) === -1);
 check('layers: all green classes use the grass layer', [CLS.LAND, CLS.WOOD, CLS.SCRUB, CLS.GRASS, CLS.FARM, CLS.WET, CLS.URBAN, CLS.GOLF, CLS.AIRFIELD].every((c) => layerOfClass(c) === 0));
 {
-  const fake = { L: { w: 4, h: 1 }, cls: Uint8Array.from([CLS.SEA, CLS.GRASS, CLS.BEACH, CLS.PAVE]) };
+  // 6 cells: sea, then 4 grass cells inland, then a beach touching nothing; the first grass cell touches the sea
+  const fake = { L: { w: 7, h: 1 }, cls: Uint8Array.from([CLS.SEA, CLS.GRASS, CLS.GRASS, CLS.GRASS, CLS.GRASS, CLS.BEACH, CLS.PAVE]) };
   const w = buildDetailWeights(fake);
-  check('weights: RGBA8, one channel set per cell, none over sea', w.length === 16 && w[0] + w[1] + w[2] + w[3] === 0 && w[4] === 255 && w[9] === 255 && w[15] === 255 && w[5] + w[6] + w[7] === 0);
+  check('weights: RGBA8, one channel set per cell, none over sea', w.length === 28 && w[0] + w[1] + w[2] + w[3] === 0 && [4, 5, 6, 7].filter((i) => w[i]).length === 1);
+  check('weights: the shore band (1-2 cells from the sea) is rock, inland grass stays grass', w[4 + 2] === 255 && w[8 + 2] === 255 && w[12] === 255 && w[16] === 255 && w[21] === 255 && w[27] === 255);
+  const band = coastBand(fake, 3);
+  check('coastBand: distance in cells from the sea, 0 on sea', band[0] === 0 && band[1] === 1 && band[2] === 2 && band[3] === 3 && band[4] === 0);
 }
-check('wind: blows towards the east-south-east like the clouds', WIND.x > 0 && WIND.z > 0);
+{
+  const [r, g, b] = PALETTE[CLS.BEACH];
+  check('palette: beach sand is Bermuda pink (red > blue > green by a clear margin, not yellow)', r > 225 && r - g > 28 && b >= g - 4 && b > 170, `${r},${g},${b}`);
+}
+{
+  const ms = Math.hypot(WIND.x, WIND.z);
+  check('wind: a 4 kt breeze (2.06 m/s)', Math.abs(ms - 4 * 0.514444) < 0.01, ms.toFixed(3));
+  check('wind: an easterly - blows towards the west along the beach (x < 0, z ~ 0)', WIND.x < -2 && Math.abs(WIND.z) < 0.05, `${WIND.x},${WIND.z}`);
+  check('wind: into-wind heading is 090 and matches the sea-state wind', INTO_WIND_DEG === 90 && WIND_FROM_DEG === 90);
+}
 
 // ---- hash and ring buffer
 {

@@ -1,11 +1,13 @@
 // Real Bermuda terrain: land-cover texture + chunked elevation mesh, runway frame, start positions.
 // All heights come from the baked world (js/world.js). Sea level is y = 0.
 
+import { applyDockyardWorld } from './dockyard.js';
+import { applySeabaseWorld } from './seabase.js';
 import * as THREE from 'three';
 import { keepAlpha } from './post.js';
 import { smoothstep } from './math3d.js';
 import { CLS } from './world.js';
-import { createGroundDetail } from './detail.js';
+import { createGroundDetail, coastBand } from './detail.js';
 
 let world = null;
 
@@ -17,6 +19,8 @@ export const RUNWAY = {
 };
 
 export function setWorld(w) {
+  applyDockyardWorld(w);                         // level the Dockyard quays, take out the boxes that become models, pier mask
+  applySeabaseWorld(w);                          // Darrell's Island flying-boat base: levelled apron, no trees
   world = w;
   const rw = w.meta.airport.runway;
   if (rw) {
@@ -49,10 +53,10 @@ export function runwayLocalToWorld(v, u) {
   return { x: RUNWAY.cx + v * RUNWAY.ax + u * RUNWAY.px, z: RUNWAY.cz + v * RUNWAY.az + u * RUNWAY.pz };
 }
 
-// Terrain elevation used by physics: land >= 0.6 m, sea = -depth.
+// Terrain elevation used by physics: land follows the shore profile (0 at the waterline), sea = -depth.
 export function height(x, z) { return world ? world.height(x, z) : -50; }
 
-// Height of the RENDERED terrain mesh: the same 25 m vertices (max(landHeight, 0.6)) and the same
+// Height of the RENDERED terrain mesh: the same 12.5 m vertices (world.shoreHeight) and the same
 // triangle split as buildTerrainMesh(). The light aircraft use this for their wheels / feet so
 // they stand on the ground you see anywhere on the island (between vertices the mesh and the
 // 24 m elevation grid can differ by a couple of metres on beaches and slopes). Sea = height().
@@ -62,7 +66,7 @@ export function meshHeight(x, z) {
   const L = world.L;
   const fx = (x - L.xmin) / STEP, fz = (z - L.zmin) / STEP;
   const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;
-  const hAt = (ii, jj) => Math.max(world.landHeight(L.xmin + ii * STEP, L.zmin + jj * STEP), 0.6);
+  const hAt = (ii, jj) => world.shoreHeight(L.xmin + ii * STEP, L.zmin + jj * STEP);
   if (u + v <= 1) {
     const ha = hAt(i, j), hb = hAt(i + 1, j), hc = hAt(i, j + 1);
     return ha + (hb - ha) * u + (hc - ha) * v;
@@ -105,9 +109,9 @@ function hash(i) {
 }
 
 // sRGB base colours per land-cover class (Bermuda: deep cedar/palmetto green, pink-cream beaches)
-const PALETTE = [];
+export const PALETTE = [];
 PALETTE[CLS.LAND] = [96, 132, 66];
-PALETTE[CLS.BEACH] = [238, 212, 186];
+PALETTE[CLS.BEACH] = [240, 203, 200];      // Bermuda's pink sand (crushed red foraminifera + coral): pale rose-cream, not yellow
 PALETTE[CLS.ROCK] = [146, 134, 120];
 PALETTE[CLS.WOOD] = [36, 82, 44];
 PALETTE[CLS.SCRUB] = [84, 120, 62];
@@ -122,7 +126,7 @@ PALETTE[CLS.AIRFIELD] = [116, 160, 80];
 
 export function buildLandTexture(w) {
   const L = w.L, N = L.w * L.h;
-  const data = new Uint8Array(N * 4);
+  const data = new Uint8Array(N * 4), band = coastBand(w, 3);
   for (let j = 0; j < L.h; j++) {
     for (let i = 0; i < L.w; i++) {
       const k = j * L.w + i, c = w.cls[k], r = w.road[k];
@@ -133,6 +137,26 @@ export function buildLandTexture(w) {
       let f = 0.88 + 0.16 * n1 + 0.16 * n2;
       if (c === CLS.WOOD) f = 0.78 + 0.34 * n1 + 0.22 * n2;       // mottled canopy
       let rr = base[0] * f, gg = base[1] * f, bb = base[2] * f;
+      // the shoreline: dark brown-grey limestone rock wherever there is no beach (Bermuda's coast is wave-cut eolianite,
+      // darkened by algae and spray); beaches keep their pink sand with a damp, darker strip at the water
+      const bd = band[k];
+      if (bd) {
+        if (c === CLS.BEACH) {
+          if (bd === 1) { const t = 0.55 + 0.25 * n1; rr += (205 - rr) * t; gg += (156 - gg) * t; bb += (150 - bb) * t; }
+        } else if (c !== CLS.PAVE && c !== CLS.AIRFIELD && r < 100) {
+          // Real Bermuda shore rock (Wikimedia Commons photos of Horseshoe Bay, Church Bay and the north shore): blue-grey, pitted
+          // limestone weathered pale in patches, stained dark in the wet splash zone, with dark scrub right at the top edge
+          const reach = 1.0 + 2.0 * hash((i >> 1) * 7919 + (j >> 1) * 104729 + 3);     // ragged: 1 to 3 cells deep
+          const t = Math.min(1, Math.max(0, reach - (bd - 1)));
+          const mixv = hash((i >> 2) * 31337 + (j >> 2) * 17 + 9);                     // warm brown <-> cool grey patches
+          const pale = hash((i >> 1) * 15485863 + (j >> 1) * 32452843 + 5);            // sun-bleached pale patches
+          const wet = bd === 1 ? 0.62 : bd === 2 ? 0.86 : 1.0;                         // darkest right at the waterline
+          const k2 = (0.88 + 0.3 * n1) * wet * (1 + 0.42 * Math.max(0, pale - 0.55) * (bd === 1 ? 0.3 : 1));
+          const rc = (96 + 10 * (1 - mixv)) * k2, gc = (98 + 8 * (1 - mixv)) * k2, bc = (100 + 6 * mixv) * k2;
+          const tt = t * 0.94;
+          rr += (rc - rr) * tt; gg += (gc - gg) * tt; bb += (bc - bb) * tt;
+        }
+      }
       if (r > 0) {
         // with the vector road network present the roads are real geometry; the painted pixels only remain as a faint
         // worn-ground hint (and as the far-distance road lines beyond the 3D road range)
@@ -157,7 +181,8 @@ export function buildLandTexture(w) {
 }
 
 // ---------------------------------------------------------------- terrain mesh (chunked)
-const CHUNK = 1000, STEP = 25;
+export const CHUNK = 1000;
+export const STEP = 12.5;      // metres between mesh vertices: fine enough for a beach (a few tens of metres wide) to shelve into the sea
 
 export function buildTerrainMesh() {
   const w = world, L = w.L;
@@ -189,7 +214,7 @@ export function buildTerrainMesh() {
 
   const group = new THREE.Group();
   group.name = 'terrain';
-  const hAt = (x, z) => Math.max(w.landHeight(x, z), 0.6);
+  const hAt = (x, z) => w.shoreHeight(x, z);                  // the same shore profile the physics uses (js/world.js)
   const nx = Math.ceil(WORLD_W / CHUNK), nz = Math.ceil(WORLD_H / CHUNK);
   let chunks = 0;
   for (let cz = 0; cz < nz; cz++) {

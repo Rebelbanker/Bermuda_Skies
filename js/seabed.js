@@ -17,10 +17,12 @@
 
 import { CLS } from './world.js';
 import { edt } from '../tools/bake-lib.mjs';
+import { WIND_FROM_DEG } from './wind.js';
 
 export const SEABED_RES = 50;
 export const SWELL_FROM = 168;     // deg (azimuth the Atlantic swell arrives FROM: south-south-east)
-export const WIND_FROM = 235;      // deg (prevailing south-westerly wind sea)
+export const WIND_FROM = WIND_FROM_DEG;   // deg: the light easterly (js/wind.js)
+const CHOP_GAIN = 0.4;             // a 4 kt breeze raises only a small ripple: wind chop is a fraction of the old 12-15 kt south-westerly
 export const SWELL_H0 = 1.7;       // m, significant swell height in open water (stylised)
 export const DEPTH_MAX = 160;      // m, range of the 8-bit depth encoding (sqrt-encoded)
 
@@ -225,7 +227,7 @@ export function buildSeabed(w, { res = SEABED_RES } = {}) {
         fetch = s * cres;
       }
       fetch = Math.max(fetch, cres * 0.6);
-      chopC[k] = 0.7 * Math.pow(Math.min(fetch, 14000) / 14000, 0.8);
+      chopC[k] = 0.7 * CHOP_GAIN * Math.pow(Math.min(fetch, 14000) / 14000, 0.8);
       chopOpen[k] = swO[k];
     }
   }

@@ -1,5 +1,5 @@
 // Ambient life for Bermuda: longtail birds wheeling along the coast, sailboats and motorboats with wakes in the
-// sheltered water, and a cruise ship alongside at the Dockyard. Everything is instanced / a handful of draw calls and
+// sheltered water. (The cruise ship at King's Wharf lives in js/dockyard.js.) Everything is instanced / a handful of draw calls and
 // costs a few microseconds of CPU per frame.
 
 import * as THREE from 'three';
@@ -246,74 +246,6 @@ function buildFerries(scene, world) {
   return { update, count: ferries.length, ferries };
 }
 
-// ---------------------------------------------------------------------------------------------- cruise ship
-// Find a berth: open water alongside the nearest straight bit of shore to the target, with room for the whole ship
-// (270 x 44 m footprint all sea) and the shoreline running along its length.
-export function findBerth(world, sb, tx, tz) {
-  const sea = (x, z) => world.classAt(x, z) === CLS.SEA;
-  let best = null;
-  for (let r = 0; r <= 1800 && !best; r += 60) {
-    let bestD = Infinity;
-    for (let a = 0; a < 360; a += 15) {
-      const cx = tx + Math.cos(a * Math.PI / 180) * r, cz = tz + Math.sin(a * Math.PI / 180) * r;
-      if (!sea(cx, cz)) continue;
-      // direction to the nearest land (16 rays out to 120 m)
-      let nx = 0, nz = 0, found = 0, dMin = 1e9;
-      for (let k = 0; k < 16; k++) {
-        const dx = Math.cos(k * Math.PI / 8), dz = Math.sin(k * Math.PI / 8);
-        for (let d = 14; d <= 120; d += 8) if (!sea(cx + dx * d, cz + dz * d)) { nx += dx / d; nz += dz / d; found++; dMin = Math.min(dMin, d); break; }
-      }
-      if (found < 3 || dMin > 60 || dMin < 22) continue;
-      const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
-      const tx2 = -nz, tz2 = nx;                                   // shoreline tangent
-      // footprint check on the ship's axis (parallel to the shore, 24 m off the quay line)
-      let ok = true;
-      for (let u = -140; u <= 160 && ok; u += 20) for (let v = -22; v <= 22 && ok; v += 22) {
-        const px = cx + tx2 * u - nx * v, pz = cz + tz2 * u - nz * v;     // (-n = away from the land)
-        if (!sea(px, pz)) ok = false;
-      }
-      // also the land must hug that side for most of the length (a quay, not a headland tip)
-      let hug = 0;
-      for (let u = -140; u <= 140; u += 20) if (!sea(cx + tx2 * u + nx * 45, cz + tz2 * u + nz * 45)) hug++;
-      if (!ok || hug < 8) continue;
-      const d = Math.hypot(cx - tx, cz - tz);
-      if (d < bestD) { bestD = d; best = { x: cx - nx * 20, z: cz - nz * 20, tx: tx2, tz: tz2 }; }
-    }
-  }
-  return best;
-}
-
-function buildCruiseShip(scene, world, sb) {
-  const proj = makeProjection(world.meta.origin.lat, world.meta.origin.lon);
-  const [tx, tz] = proj.toXZ(32.3238, -64.8312);        // King's Wharf, at the Dockyard
-  const berth = findBerth(world, sb, tx, tz);
-  const x = berth ? berth.x : tx, z = berth ? berth.z : tz;
-  const g = new THREE.Group();
-  const mat = (c, extra) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, metalness: 0.05, ...extra });
-  const hullShape = new THREE.Shape();
-  hullShape.moveTo(-135, -16); hullShape.lineTo(118, -16); hullShape.quadraticCurveTo(150, -10, 158, 0); hullShape.quadraticCurveTo(150, 10, 118, 16);
-  hullShape.lineTo(-135, 16); hullShape.closePath();
-  const hullGeo = new THREE.ExtrudeGeometry(hullShape, { depth: 9, bevelEnabled: false });
-  hullGeo.rotateX(-Math.PI / 2);
-  hullGeo.translate(0, -1, 0);
-  g.add(new THREE.Mesh(hullGeo, mat(0x1f3f77)));                                                  // dark blue hull
-  const white = mat(0xf6f7fa), blue = mat(0x2d6fd0), red = mat(0xe0463a, { emissive: 0x330a06 });
-  const deck = (len, w, y, h, dx = 0, m = white) => { const b = new THREE.Mesh(new THREE.BoxGeometry(len, h, w), m); b.position.set(dx, y + h / 2, 0); g.add(b); return b; };
-  deck(262, 31, 8, 6, -2);                        // white topsides
-  for (let i = 0; i < 7; i++) deck(232 - i * 22, 27 - i * 1.5, 18 + i * 4.4, 4.4, -8 - i * 3.5);   // stepped decks
-  deck(26, 22, 49, 6, 85);                        // bridge wing / front block
-  const funnel = new THREE.Mesh(new THREE.CylinderGeometry(7, 9, 20, 20), red); funnel.position.set(-48, 62, 0); g.add(funnel);
-  const funnelTop = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.2, 4, 20), mat(0x20242b)); funnelTop.position.set(-48, 73, 0); g.add(funnelTop);
-  const lifeboats = deck(150, 3, 22, 3, 0, red);
-  lifeboats.scale.z = 1; lifeboats.position.z = 15.5;
-  const lb2 = lifeboats.clone(); lb2.position.z = -15.5; g.add(lb2);
-  g.position.set(x, 0, z);
-  g.rotation.y = berth ? Math.atan2(-berth.tz, berth.tx) : -0.5;       // long axis along the quay
-  scene.add(g);
-  toonifyAircraft(g, { outline: true });
-  return { group: g, x, z, berthFound: !!berth };
-}
-
 // ---------------------------------------------------------------------------------------------- the module
 export function buildLife(scene, ocean) {
   const world = getWorld();
@@ -321,11 +253,10 @@ export function buildLife(scene, ocean) {
   const MAXB = 90;
   const birds = buildBirds(scene, MAXB);
   const boats = buildBoats(scene, world, sb, 70);
-  const ship = buildCruiseShip(scene, world, sb);
   const ferries = buildFerries(scene, world);
   // humpbacks off the paraglider launch beach (?nowhales switches them off)
   const noWhales = typeof document !== 'undefined' && /[?&]nowhales\b/.test(location.search);
-  const whales = noWhales || !world.computeBeachStart ? null : buildWhales(scene, world, sb, (x, z) => (world.classAt(x, z) === CLS.SEA ? seabedAt(sb, x, z).depth : 0), world.computeBeachStart());
+  const whales = noWhales || !world.computeBeachStart ? null : buildWhales(scene, world, sb, (x, z) => (world.classAt(x, z) === CLS.SEA ? seabedAt(sb, x, z).depth : 0), world.computeBeachStart(), (x, z, s) => { if (ocean && ocean.wake) ocean.wake.splash(x, z, s); });
 
   const bs = [];
   const rng = mulberry32(31);
@@ -353,7 +284,7 @@ export function buildLife(scene, ocean) {
   }
 
   return {
-    boats, ship, birds, ferries, whales,
+    boats, birds, ferries, whales,
     setQuality(Q) { n = Math.round(MAXB * (Q.life ?? 1)); },
     update(dt, cam) {
       clock += dt;

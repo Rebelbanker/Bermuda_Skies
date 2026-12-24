@@ -175,7 +175,7 @@ function mkMaterial(opts, U, fade, sway, hgt = 0.45) {
 }
 
 export function buildGroundCover(scene, world) {
-  const ctx = { classAt: (x, z) => world.classAt(x, z), roadAt: (x, z) => world.roadAt(x, z), heightAt: (x, z) => meshHeight(x, z) };
+  const ctx = { classAt: (x, z) => (world.noVeg && world.noVeg(x, z) ? CLS.PAVE : world.classAt(x, z)), roadAt: (x, z) => world.roadAt(x, z), heightAt: (x, z) => meshHeight(x, z) };
   const U = { uTime: { value: 0 }, uScale: { value: 1 }, uPx: { value: 0.0008 } };   // uPx: angle of one screen pixel in radians
   const NA = 44, CA = 2, NS = 26, NB = 52, CB = 6, NC = 44, CC = 18;                // ring A (tufts): 88 m across, S (small items): 52 m, B (clumps): 312 m, C (patches): 792 m
   const wl = Math.hypot(WIND.x, WIND.z); void wl;

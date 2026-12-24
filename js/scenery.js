@@ -3,6 +3,8 @@
 // roofs), woodland/garden trees, palms and landmarks. Everything is procedural from the baked
 // world (js/world.js); no place names anywhere.
 
+import { buildDockyard } from './dockyard.js';
+import { buildSeabase } from './seabase.js';
 import { buildSeamarks } from './seamarks.js';
 import { buildMoored } from './moored.js';
 import { buildHouses } from './houses.js';
@@ -505,6 +507,7 @@ export function buildTrees(scene, w) {
           const k = pj * L.w + pi, c = w.cls[k];
           if (c === CLS.SEA) continue;
           if (occ[k] || w.road[k] > 30) continue;
+          if (w.noVeg && w.noVeg(x, z)) continue;                    // piers, breakwaters and the Dockyard quays stay clear
           if (c === CLS.BEACH) { if (hash2(gi, gj, 3) < 0.10) palmSpots.push([x, z]); continue; }
           const tc = TREE_CLASS[c];
           if (!tc) continue;
@@ -658,13 +661,15 @@ export function buildScenery(scene) {
   const traffic = typeof document !== 'undefined' && /[?&]notraffic\b/.test(location.search) ? null : buildTraffic(scene, roads.net);
   const trees = buildTrees(scene, w);
   buildLandmarks(scene, w);
+  const seabase = buildSeabase(scene, w);                         // Darrell's Island flying-boat base and its moored Clipper (js/seabase.js)
+  const dockyard = buildDockyard(scene, w, height);               // King's Wharf, the cruise ship, Keep, Casemates, silos, marina (js/dockyard.js)
   const marks = buildSeamarks(scene, w);
   const moored = typeof document !== 'undefined' && /[?&]nomoored\b/.test(location.search) ? { update() {}, count: 0 } : buildMoored(scene, w);                                                    // boats on the mooring buoys (js/moored.js)
   const cover = typeof document !== 'undefined' && !/[?&]nocover\b/.test(location.search) ? buildGroundCover(scene, w) : null;   // grass, flowers, shells, shrubs (js/groundcover.js)
   const sand = typeof document !== 'undefined' && !/[?&]nocover\b/.test(location.search) ? buildSand(scene, w) : null;     // wind-blown beach sand (js/sand.js)
   const lights = buildLights(scene);
   return {
-    sun: lights.sun, hemi: lights.hemi, ocean, clouds, trees, roads, traffic, marks, moored, houses, cover, sand, stats: { buildings: bstats, trees: trees.total, palms: trees.palms, roads: roads.stats, sea: ocean.stats },
+    sun: lights.sun, hemi: lights.hemi, ocean, clouds, trees, dockyard, seabase, roads, traffic, marks, moored, houses, cover, sand, stats: { buildings: bstats, trees: trees.total, palms: trees.palms, roads: roads.stats, sea: ocean.stats },
     setQuality(Q, msaa) { clouds.setQuality(Q.clouds, msaa); if (cover) cover.setQuality(Q); if (sand) sand.setQuality(Q); if (traffic) traffic.setQuality(Q); },
     update(t, dt, camPos, camera) {
       ocean.time = t;
