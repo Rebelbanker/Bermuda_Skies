@@ -33,3 +33,10 @@ The icon is code-drawn: `iconsrc/icon.svg` -> `iconsrc/render.mjs` -> icon.png /
   open System Settings -> Privacy & Security, scroll to the message about "Bermuda Skies" and press
   "Open Anyway". Or, in Terminal: `xattr -dr com.apple.quarantine "/Applications/Bermuda Skies.app"`.
   Only needed once.
+
+## Packaging the Mac app when Alex asks (done from Claude's cloud Linux workspace)
+1. Copy index.html, styles.css, js/, data/, tools/, package*.json and desktop/ (not node_modules or dist); `npm install` in both folders.
+2. Bump `version` in `app/package.json`, then `npm run mac-arm64` (the final "channel" error is harmless).
+3. Get rcodesign 0.29 from GitHub, run `sh sign-mac.sh`.
+4. Put the zip in `../Builds/` (send in 20 MB pieces, check the MD5), then unzip it there to replace `Bermuda Skies.app`.
+Do not rebuild the Windows exe unless Alex asks.

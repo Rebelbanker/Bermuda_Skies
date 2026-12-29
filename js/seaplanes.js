@@ -3,7 +3,7 @@
 // +X right, +Y up, −Z forward. The hull parts below world y = 0 are not drawn (look.js `waterClip`), so the boats
 // sit IN the sea with a clean waterline.
 //
-// Visual interface (see js/aircraft.js): root, bodyGroup, cockpitGroup, gearGroup, beaconMat, gaugeTexture,
+// Visual interface (see js/aircraft.js): root, bodyGroup, cockpitGroup, gearGroup, beaconMat, gaugeTexture, paintGauges: deck.paintGauges,
 // setGearT(t), setThrottleGlow(), update(s, dt), applyView(view).
 
 import * as THREE from 'three';
@@ -99,7 +99,7 @@ export function createGoose({ gaugeCanvas } = {}) {
   }
   setGearT(1);
   return {
-    root, bodyGroup, cockpitGroup, gearGroup, beaconMat, gaugeTexture,
+    root, bodyGroup, cockpitGroup, gearGroup, beaconMat, gaugeTexture, paintGauges: deck.paintGauges,
     setGearT, setThrottleGlow() {}, update, applyView,
   };
 }
@@ -176,7 +176,7 @@ export function createClipper({ gaugeCanvas } = {}) {
     gearGroup.visible = true;
   }
   return {
-    root, bodyGroup, cockpitGroup, gearGroup, beaconMat, gaugeTexture,
+    root, bodyGroup, cockpitGroup, gearGroup, beaconMat, gaugeTexture, paintGauges: deck.paintGauges,
     setGearT() {}, setThrottleGlow() {}, update, applyView,
   };
 }

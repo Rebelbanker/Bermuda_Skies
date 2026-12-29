@@ -1,12 +1,13 @@
-// Which house shape each building gets, and which level of detail it is drawn at. Pure functions (no THREE), unit-tested
-// in test/houses.test.mjs.
+// Which of the Blender house models (tools/blender/houses.py) each of the 21,000 map buildings gets, which way it faces, how it is
+// stretched to its footprint, and which level of detail it is drawn at. Pure functions (no THREE), tested in test/houses.test.mjs.
 //
-// Calibrated against aerial photos of Bermuda (Mangrove Bay, Flatts, Hamilton Harbour): from above the island is white
-// roofs. Houses are mostly hipped roofs built in low steps (each course of limestone slabs set in from the one below),
-// very often two or three wings of different height, with chimneys; hotels and offices have flat roofs with a parapet.
+// The map gives footprints and almost no heights, so the look is decided here from real Bermuda practice: homes are low (one storey,
+// some two), white stepped roofs, wings and end chimneys; St George's has close rows of old gabled cottages and town houses; Hamilton
+// has pastel shops with verandahs over the pavement. Only the airport, the warehouses and some big Hamilton offices keep a flat roof.
+import DATA from './models/houses.js';
 
-/** Shape names. The geometry for each is built in houses.js. */
-export const VARIANTS = ['hipA', 'hipB', 'hipC', 'ell', 'flat', 'shed'];
+export const MODELS = DATA;
+export const NAMES = Object.keys(DATA).filter((k) => !DATA[k].tags.includes('garden'));
 
 export function h01(i, s) {
   let h = Math.imul(i + 1, 374761393) ^ Math.imul(s + 7, 668265263);
@@ -14,48 +15,78 @@ export function h01(i, s) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-/** True for buildings drawn with a flat roof and a parapet (hotels, offices, shops, the big sheds). Same rule as before. */
-export function isFlat(ww, dd, type) {
-  const area = ww * dd;
-  return area >= 380 || type === 4 || (area >= 240 && type !== 0 && type !== 5);
+/** 'george' = the old town of St George, 'hamilton' = the middle of the city, '' = everywhere else */
+export function zoneAt(x, z) {
+  if (x > -420 && x < 620 && z > -2270 && z < -1780) return 'george';
+  if (x > -10560 && x < -9230 && z > 7470 && z < 8110) return 'hamilton';
+  return '';
 }
+
+const GUESSED = [4.2, 5.4, 6.5, 11, 8, 7, 2.8];                    // tools/bake-lib.mjs: heights made up from the footprint
+export const isTagged = (h) => !GUESSED.some((g) => Math.abs(g - h) < 0.06);
+
+/** flat-roofed block (js/blocks.js) instead of a model: airport, warehouses, towers, and some of Hamilton's big offices */
+export function isBlock(i, ww, dd, h, type, zone) {
+  return type === 4 || (type === 2 && ww * dd >= 60) || (isTagged(h) && h > 14) || (zone === 'hamilton' && ww * dd > 420 && h01(i, 3) < 0.4);
+}
+
+const POOL = {
+  home: ['cottage', 'gable', 'porch', 'longhouse', 'ell', 'ellgable', 'wings', 'verandah', 'steps', 'georgian', 'balcony', 'villa', 'flats'],
+  public: ['shoprow', 'street', 'balcony', 'wings', 'flats', 'verandah', 'cottage', 'steps'],
+  george: ['townhouse', 'street', 'gableend', 'gable', 'georgian', 'cottage', 'longhouse'],
+  hamilton: ['shopgable', 'shoprow', 'office', 'townhouse', 'street'],
+  shed: ['shed'],
+};
+export const poolFor = (type, zone, area) => (type === 5 || area < 42 ? 'shed' : zone || (type === 1 || type === 3 ? 'public' : 'home'));
+const REACH = { georgian: 3, verandah: 2 };                        // front steps that need room before the road
+
+function pick(id, pool, fw, fd, want, room) {
+  let best = null, bc = 1e9;
+  POOL[pool].forEach((name, k) => {
+    const m = DATA[name], a = Math.log(fw / m.w), b = Math.log(fd / m.d);
+    let c = Math.abs(a) + Math.abs(b) + 0.8 * Math.abs(a - b) + 0.55 * h01(id, 40 + k) + 0.45 * Math.abs(m.storeys - want);
+    if (REACH[name] && room < REACH[name] + 1.5) c += 1;
+    if (c < bc) { bc = c; best = name; }
+  });
+  return best;
+}
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 /**
- * @param i building index, @param ww longest side (m), @param dd shorter side (m), @param h wall height (m), @param type baked type
- * @returns {{variant:number, style:number, roofH:number, chimney:object|null, plant:object|null}}
- *   style 0 = house windows, 1 = commercial windows. chimney / plant are positions in unit footprint coordinates (x along ww, z along dd).
+ * @param i building number; ww, dd: the long and short side (m); h: height in the map (m); type: see tools/bake-lib.mjs
+ * @param site { zone, front: 0..3 quarter turns (0 = the front is the +v long side), drop: fall of the ground across it (m), room: metres from the front to the road }
+ * @returns parts: [{ model, u, v (middle, along the long and short side), turn, sx, sy, sz }]. Big footprints become several joined wings.
  */
-export function planHouse(i, ww, dd, h, type) {
-  const area = ww * dd, aspect = ww / Math.max(dd, 0.1);
-  let variant, style = 0, roofH, chimney = null, plant = null;
-  if (isFlat(ww, dd, type)) {
-    variant = VARIANTS.indexOf('flat'); style = 1; roofH = 1.0;
-    if (h01(i, 3) < 0.45 && area > 150) plant = { x: (h01(i, 4) - 0.5) * 0.5, z: (h01(i, 5) - 0.5) * 0.5, s: 0.07 + h01(i, 6) * 0.05 };
-  } else if (type === 5 || area < 45) {
-    variant = VARIANTS.indexOf('shed'); roofH = 0.6 + dd * 0.08;
-  } else {
-    if (area >= 110 && aspect >= 1.2 && h01(i, 2) < 0.45) variant = VARIANTS.indexOf('ell');
-    else variant = VARIANTS.indexOf(aspect < 1.35 ? 'hipA' : aspect < 2.0 ? 'hipB' : 'hipC');
-    roofH = Math.min(2.7, 0.9 + dd * 0.10);
-    if (area >= 60 && h01(i, 8) < 0.6) {
-      // a chimney on the ridge, or on the wing of an L-shaped house
-      chimney = variant === VARIANTS.indexOf('ell') ? { x: -0.27, z: 0.26 } : { x: (h01(i, 9) < 0.5 ? -1 : 1) * (0.10 + h01(i, 10) * 0.14), z: (h01(i, 11) - 0.5) * 0.10 };
-    }
+export function planHouse(i, ww, dd, h, type, site) {
+  const { zone = '', front = 0, drop = 0, room = 99 } = site || {}, area = ww * dd, pool = poolFor(type, zone, area);
+  const along = front % 2 === 0, fw = along ? ww : dd, fd = along ? dd : ww;
+  const shed = pool === 'shed', nx = shed ? 1 : Math.max(1, Math.round(fw / (fw > 34 ? 24 : 40))), nz = shed ? 1 : Math.max(1, Math.round(fd / (fd > 26 ? 17 : 30)));
+  let want = pool === 'home' ? (area > 95 && (h01(i, 5) < 0.16 || drop > 2.6) ? 2 : area > 330 && h01(i, 6) < 0.45 ? 3 : 1) : pool === 'hamilton' ? 2 + Math.floor(h01(i, 7) * 2.6) : pool === 'george' ? (h01(i, 5) < 0.5 ? 2 : 1) : 2;
+  if (isTagged(h)) want = Math.max(1, Math.round(h / 3));
+  const parts = [], pw = fw / nx, pd = fd / nz;
+  for (let a = 0; a < nx; a++) for (let b = 0; b < nz; b++) {
+    const id = i * 7 + a * 3 + b * 5, back = nz > 1 && b === 0, model = pick(id, pool, pw, pd, want, room), m = DATA[model];
+    const sx = pw / m.w, sz = pd / m.d, sy = clamp(Math.sqrt(sx * sz), 0.88, 1.14) * (0.96 + 0.08 * h01(id, 9));
+    const x = (a + 0.5) * pw - fw / 2, z = (b + 0.5) * pd - fd / 2, turn = (front + (back ? 2 : 0)) % 4;
+    // front frame -> the footprint's own axes: front 0 is +v, 1 is -u, 2 is -v, 3 is +u
+    const [u, v] = [[x, z], [-z, x], [-x, -z], [z, -x]][front];
+    parts.push({ model, u, v, turn, sx: sx * (nx > 1 ? 1.01 : 1), sy, sz: sz * (nz > 1 ? 1.01 : 1), w: pw, d: pd });
   }
-  return { variant, style, roofH, chimney, plant };
+  return parts;
 }
 
-// ---------------------------------------------------------------- level of detail by size on screen
-export const NEAR_PX = 140;     // longest side this many pixels or more: full detail (steps, fascia, chimney, parapet)
-export const MID_PX = 18;       // this many: two steps, chimneys
-export const FAR_PX = 1.2;      // below this the building is smaller than about a pixel and is not drawn at all
-const HYST = 0.12;
+/** Height of the ground floor from the ground under a house: level with the uphill side on a gentle slope, dug in (a half-basement) on a steep one. */
+export function floorLevel(lo, hi, mean, front, storeys) {
+  const dug = storeys > 1 && hi - lo > 2.6 ? 2.3 : 0.7;
+  return Math.max(0.3, Math.min(Math.max(mean, hi - dug, front - 0.1), lo + 4));
+}
 
-/** 0 = not drawn, 1 = far (plain), 2 = mid, 3 = near. `px` is the building's longest side in screen pixels; `prev` gives hysteresis. */
-export function lodFor(px, prev = 0) {
-  const at = (t, lvl) => px >= t * (prev >= lvl ? 1 - HYST : 1);
-  if (at(NEAR_PX, 3)) return 3;
-  if (at(MID_PX, 2)) return 2;
-  if (at(FAR_PX, 1)) return 1;
-  return 0;
+// ---------------------------------------------------------------- level of detail, by the size of a screen pixel on the house (m)
+export const CLOSE = 0.05, NEAR = 0.13, MID = 0.5, FAR_PX = 1.2;
+const HYST = 0.1;
+/** 0 = not drawn, 1 = far, 2 = middle, 3 = near, 4 = close up. mpp = metres per screen pixel there, size = longest side (m); `prev` gives hysteresis. */
+export function lodFor(mpp, size, prev = 0) {
+  const at = (t, l) => mpp <= t * (prev >= l ? 1 + HYST : 1);
+  if (size / mpp < FAR_PX * (prev >= 1 ? 1 - HYST : 1)) return 0;
+  return at(CLOSE, 4) ? 4 : at(NEAR, 3) ? 3 : at(MID, 2) ? 2 : 1;
 }

@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { loftRings } from './loft.js';
 import { keepAlpha } from './post.js';
-import { createPod, POD, bodyProfile, findStart } from './whales-plan.js';
+import { createPod, POD, bodyProfile } from './whales-plan.js';
 
 const DARK = [0.21, 0.26, 0.35], LIGHT = [0.93, 0.95, 0.97];
 const hash = (i) => { let h = Math.imul(i + 1, 374761393); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -213,7 +213,7 @@ function buildSpray(scene, max) {
 
 // ---------------------------------------------------------------- the pod in the scene
 export function buildWhales(scene, world, sb, depthAt, home, onSplash) {
-  // start in the nearest 60 ft water the paraglider will fly towards (the launch heading), so the pod is in view from the beach
+  // start in the nearest open water deep enough for them that the paraglider will fly towards (the launch heading), so the pod is in view from the beach
   const hd = (home.headingDeg ?? 80) * Math.PI / 180;
   const pod = createPod({ seed: 11, depthAt, home, prefer: Math.atan2(-Math.cos(hd), Math.sin(hd)) });
   const group = new THREE.Group();

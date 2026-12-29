@@ -41,13 +41,13 @@ function createWindow() {
   win.on('page-title-updated', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://')) e.preventDefault(); });
-  // F11 = full screen, Alt+Enter too. (The game keeps F1-F6 for itself.)
+  // F11 = full screen, Alt+Enter too. (The game uses F1-F6 for its views.)
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     if (input.key === 'F11' || (input.alt && input.key === 'Enter')) {
       win.setFullScreen(!win.isFullScreen()); e.preventDefault();
     }
-    if (input.key === 'F5' || (input.control && input.key.toLowerCase() === 'r')) e.preventDefault(); // no accidental reload
+    if (input.control && input.key.toLowerCase() === 'r') e.preventDefault(); // no accidental reload (F5 is the game's chase view)
   });
 }
 

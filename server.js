@@ -41,7 +41,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(port, () => {
+server.listen(port, '127.0.0.1', () => {          // this computer only, not the local network
   console.log(`Bermuda Skies running at http://localhost:${port}`);
   if (!existsSync(join(root, 'data', 'bermuda.json'))) {
     console.log('\n!! The real Bermuda map has not been baked yet.');

@@ -85,7 +85,9 @@ export function buildSeabed(w, { res = SEABED_RES } = {}) {
   for (let j = 0; j < H; j++) {
     const z = z0 + (j + 0.5) * res;
     for (let i = 0; i < W; i++) {
-      const c = w.classAt(x0 + (i + 0.5) * res, z);
+      const x = x0 + (i + 0.5) * res, L = w.L;
+      let c = w.classAt(x, z);
+      if (c === CLS.SEA && w.seaRocks && w.seaRocks.has(Math.floor((z - L.zmin) / L.res) * L.w + Math.floor((x - L.xmin) / L.res))) c = CLS.ROCK;   // rocks that are models, not ground
       const k = j * W + i;
       if (c !== CLS.SEA) land[k] = 1;
       if (c === CLS.BEACH) beach[k] = 1;

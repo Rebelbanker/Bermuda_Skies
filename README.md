@@ -1,8 +1,8 @@
 # Bermuda Skies ✈
 
 A playable 3D flight simulator that runs locally in your browser.
-You fly a pocket **Dornier Alpha Jet**, a **BAC Lightning** (Mach 2, hard mode), an **ultralight** or a **powered
-paraglider** over a **real, true-to-scale map of Bermuda** (OpenStreetMap + elevation data, drawn in a cartoon style) — the
+You fly a pocket **Dornier Alpha Jet**, a **BAC Lightning** (Mach 2, hard mode), an **ultralight**, a **powered
+paraglider**, a **Grumman Goose** amphibian or a **Boeing 314 Clipper** flying boat over a **real, true-to-scale map of Bermuda** (OpenStreetMap + elevation data, drawn in a cartoon style) — the
 real coastline and reefs, pastel houses with **white roofs** where the real
 buildings stand, woodland and gardens at their real density, and **TXKF**
 modelled from its mapped runway, taxiways, aprons and terminal area. Take off
@@ -16,6 +16,9 @@ aircraft and everything drawn on it are procedural. (Place names are deliberatel
 not shown.)
 
 ## Launch
+
+**On a Mac, double-click `Start Bermuda Skies.command`.** It starts the server and opens the game. Opening `index.html`
+directly does not work. To start it by hand:
 
 Requires Node.js 18+ (check with `node -v`).
 
@@ -34,9 +37,13 @@ Then open **http://localhost:8123** in a desktop browser
 ## Aircraft
 
 Pick one on the menu (the choice is remembered; `?aircraft=lightning`,
-`?aircraft=ultralight` or `?aircraft=ppg` in the URL also selects one). All four fly on **one realistic
+`?aircraft=ultralight` or `?aircraft=ppg` in the URL also selects one). All six fly on **one realistic
 6-DoF flight model** with real stick and rudder — they stall, spin and do
 aerobatics (see *Flight model* below).
+
+The two seaplanes are not in the table below. The **Grumman Goose** (twin radials, off the Great Sound) takes off from
+water or a runway: wheels up for water, down for the runway. The **Boeing 314 Clipper** (four radials, very heavy) flies
+from the water only.
 
 | | Alpha Jet | Lightning F6 | Ultralight | Powered paraglider |
 |---|---|---|---|---|
@@ -146,8 +153,9 @@ the menu or press **I** in flight (saved in your browser).
 | **P** | Autopilot — wings level + altitude hold (light aircraft: + auto-throttle); any stick input disconnects it |
 | **G** | Landing gear (locked while on the ground); flaps follow the gear |
 | **B** | Brakes on/off — wheel brakes on the ground, airbrake in the air (SPACE = hold brakes) |
-| **F1** · **F2** · **F3** · **F5** · **F6** | Cockpit · full HUD · rear · chase · side view (Mac: may need **fn**) |
-| **V** | Toggle cockpit / chase |
+| **1**–**6** / **F1**–**F6** | Cockpit · full HUD · rear · flyby · chase (default) · side view (Mac F-keys may need **fn**) |
+| **0** / **Backspace** | Back to the default chase view |
+| **C** / **V** | Step through the views / toggle cockpit and chase |
 | **Z / X** | Zoom in / out |
 | **H** / **SHIFT H** | HUD brighter / dimmer |
 | **D** | HUD declutter (full → declutter → minimal) |
@@ -158,6 +166,9 @@ the menu or press **I** in flight (saved in your browser).
 | **M** | Mute / unmute engine audio |
 | **?** | Toggle on-screen help |
 | **I** | Invert pitch (↑ = climb) |
+
+Lightning F1: the real aircraft's Light Fighter Sight (amber gyro sight on the reflector glass; the round spot lights when
+the ground ahead is in missile range) with a few helper numbers beside it (Y hides them, D thins them). F2 keeps the full HUD.
 
 Cockpit HUD (F1 / F2): conformal pitch ladder, flight-path marker, heading
 tape, speed and altitude tapes with a **trim scale**, bank scale, G / Mach /
@@ -282,7 +293,7 @@ node tools/bake.mjs --from FILE.json.gz   # bake from a saved raw bundle
 ```
 
 Slow machine? Open **http://localhost:8123/?lowq** for a light mode with far
-fewer trees and palms (the full-density map draws ~350,000 trees and 21,000
+fewer trees (the full-density map draws ~350,000 trees and 21,000
 buildings, which wants a real GPU).
 
 Caveats: the public elevation data smooths the hills (the highest ground reads
@@ -293,7 +304,7 @@ Map data © OpenStreetMap contributors (ODbL) — see `data/ATTRIBUTION.txt`.
 ## Tests
 
 ```bash
-npm test                 # 208 headless tests (below)
+npm test                 # 405 headless tests (below)
 npm start &              # then, in another terminal:
 node test/smoke.mjs      # browser flight test via Playwright (needs: npx playwright install chromium)
 SHOTS=/tmp/bermuda-shots node test/smoke.mjs   # …and save screenshots
@@ -317,11 +328,14 @@ node test/pilot.mjs jet loop   # fly one manoeuvre and print what happened (jet 
   Immelmann, roll, hammerhead, stall, spin; paraglider wingovers, spiral dive,
   full stall, spin, and no loops. Then loops and a spin flown through the
   keyboard joystick, as a player would; plus the Lightning's loop, Immelmann, rolls, stall and spin (45).
-- `test/map.test.mjs` — the real Bermuda map, roads, and all four aircraft at
+- `test/map.test.mjs` — the real Bermuda map, roads, and the jet, Lightning, ultralight and paraglider at
   their real start points: standing on the ground, taking off, air starts (31).
+- `test/detail.test.mjs` (21), `moored` (8), `houses` (25), `whales` (20), `traffic` (26), `seaplane` (41), `wake` (19),
+  `shore` (10), `adaptive` (14): scenery placement and behaviour, the two seaplanes, water wake, shoreline and the
+  adaptive render scale.
 - `test/water.test.mjs` — the seabed and sea state behind the water: grid and value ranges, deterministic, the
   lagoon's 5-25 m depth with seagrass and patch reefs, rim reef flats, shore profile, south-shore swell several times
-  the lagoon's, chop and surf only where exposed, reefs only on exposed shelf, benthic rules (26).
+  the lagoon's, chop and surf only where exposed, reefs only on exposed shelf, benthic rules, real survey layers, nav data (47).
 
 The smoke test flies the real game through the real keyboard path: jet
 take-off, gear, bank, trim keys, ASSIST, cockpit / HUD cameras, autopilot,
@@ -391,24 +405,25 @@ index.html      page shell, menu/pause/crash/help overlays, importmap
 styles.css      UI styling
 server.js       tiny static file server (port 8123)
 js/math3d.js    pure vector/quaternion math (no three dependency)
-js/flightModel.js  the 6-DoF flight model for all four aircraft (pure JS, Node-testable)
-js/airframes.js    Alpha Jet / Lightning / ultralight / paraglider airframe descriptions (all tuning lives here)
+js/flightModel.js  the 6-DoF flight model for all six aircraft (pure JS, Node-testable)
+js/airframes.js    airframe descriptions for all six aircraft (all tuning lives here)
 js/controls.js     keyboard joystick + key mapping (shared by the game and the tests)
 js/world.js     loads the baked map (land cover, roads, elevation, bathymetry, buildings)
 js/terrain.js   terrain chunks + land texture from the map, runway frame, physics height, blob shadow
 js/aircraft.js  aircraft registry: model, visual, starts, camera, HUD scales, sound, hints, crash text
-js/jet.js       procedural Alpha Jet (lofted body, wing, gear, cockpit) + the shared wing / hinge / bar helpers
-js/lightning.js procedural Lightning F6 (body, gear, cockpit modelled from reference photos)
+js/jet.js       Alpha Jet (Blender exterior, cockpit) + the shared wing / hinge / bar helpers
+js/lightning.js Lightning F6 (Blender-built exterior and cockpit)
+js/cabin.js     loads the Blender-built cockpits, live dials on one canvas (painters in js/dialset.js)
 js/loft.js      loft helpers shared by the jet and the ultralight (sections, airfoil thickness)
-js/lightModel.js   (old ultralight / paraglider model — no longer used, kept for reference)
-js/ultralight.js   procedural ultralight (ribbed fabric wing, pod, prop, tail, gear, cockpit panel)
-js/paraglider.js   procedural powered paraglider (arched canopy, lines, pilot, paramotor)
+js/ultralight.js   ultralight (Blender exterior, cockpit panel)
+js/paraglider.js   powered paraglider (Blender model; bends the wing, poses the pilot, draws the lines)
 js/post.js      HDR post pipeline: MSAA target, bloom, grade, tone mapping, adaptive render scale, quality presets (K)
 js/clouds.js    3D sphere-impostor cumulus
 js/look.js      toon materials + outlines for the aircraft, moving sun-shadow rig
 js/fx.js        particles: afterburner, vapour, dust, tyre smoke, spray
-js/life.js      gulls, boats with wakes, cruise ship at the Dockyard
-js/scenery.js   sky shader, clouds, TXKF airport, buildings (white roofs), trees, palms, landmarks (builds the sea via water.js)
+js/life.js      gulls, boats with wakes
+js/scenery.js   sky shader, clouds, TXKF airport, buildings (white roofs), trees, landmarks (builds the sea via water.js)
+js/natives.js   Bermuda palmettos and Bermuda cedars: shapes, near / far models, drawing
 js/seabed.js    reef-platform seabed + sea state: depth, reef / seagrass / sand, swell, chop, surf (pure JS, Node-testable)
 js/water.js     the see-through cartoon ocean: swell mesh, seabed march, satellite colour, absorption, caustics, foam, wreck shadows
 js/seamarks.js  real buoys, beacons, towers and blinking lights, plus the surveyed moorings
@@ -418,6 +433,16 @@ tools/bake-lib.mjs  the baking pipeline (OSM + elevation → compact layers)
 data/           baked map (bermuda.json + *.bin.gz), ATTRIBUTION.txt
 js/hud.js       HUD canvas overlay + 3D cockpit gauge panel
 js/audio.js     procedural engine/wind/crash audio
+js/seaplanes.js, cockpits.js, gauges.js   Goose and Clipper, their period cockpits and steam gauges
+js/models/, meshkit.js   Blender-exported aircraft models and their loader (sources in tools/blender/)
+js/landmarks.js  lighthouses, hotels, City Hall, forts, airport terminals and hangar, Dockyard wharves, cruise ships and museum, bridges, St George's, Fort Hamilton, the Aquarium (Blender-built)
+js/bridges-plan.js  centre lines and deck heights of the Causeway, Swing Bridge and Somerset Bridge
+js/seabase.js, dockyard.js   Darrell's Island flying-boat base; Dockyard South Basin quay, tanks, marina
+js/detail.js, groundcover.js, sand.js   close-range ground detail, grass and blowing sand
+js/houses*.js, house-models.js, blocks.js, gardens*.js   Blender-built houses and shops, flat-roofed blocks, garden walls and hedges
+js/moored*.js, traffic*.js, whales*.js   moored boats, road traffic (Blender-built vehicles), humpback whales
+js/parked-plan.js   rows of parked scooters and cars in Hamilton
+js/wake.js, wind.js, adaptive.js   water wake, shared breeze, adaptive render scale
 js/input.js     keyboard input
 js/ui.js        menu/crash/pause/help overlay logic
 js/main.js      game loop, state machine, cameras
@@ -427,6 +452,8 @@ test/light.test.mjs   ultralight + paraglider flight-model tests
 test/aerobatics.test.mjs  loops, Immelmann, rolls, spins… for all four aircraft
 test/map.test.mjs     real-map, roads and start-point tests
 test/water.test.mjs   seabed + sea-state tests (rough south shore, calm north lagoon), real survey layers, nav data and light patterns
+test/landmarks.test.mjs  landmark models: placement, heights, triangle budget, distance layers
+test/natives.test.mjs  palmettos and cedars: where they stand, triangle budget, near / far models
 test/pilot.mjs        scripted test pilot (manoeuvres through the stick / rudder / throttle only)
 test/keys.mjs         headless keyboard pilot (the game's key mapping + keyboard joystick)
 test/smoke.mjs        Playwright browser smoke test

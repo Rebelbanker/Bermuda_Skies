@@ -88,7 +88,7 @@ function hullGeometry(src) {
 /**
  * @param {THREE.Object3D} root   the aircraft root
  * @param {object} opts  { toon: bool (default true), outline: bool, keep: (mesh)=>bool  meshes to leave as they are,
- *                         shareHull: (mesh)=>bool  outline with the mesh's own (animated) geometry,
+ *                         shareHull: (mesh)=>bool  outline with the mesh's own (animated) geometry, or its userData.hullGeometry,
  *                         skip: (mesh)=>bool  leave the mesh completely alone (cockpit interior) }
  */
 export function toonifyAircraft(root, opts = {}) {
@@ -117,7 +117,7 @@ export function toonifyAircraft(root, opts = {}) {
     if (outline && solid && !m.userData.noOutline) {
       m.geometry.computeBoundingSphere();
       if (m.geometry.boundingSphere.radius * Math.max(m.scale.x, m.scale.y, m.scale.z) < 0.04) continue;
-      const hull = new THREE.Mesh(shareHull(m) ? m.geometry : hullGeometry(m.geometry), wclip ? outlineMatClip : outlineMat);
+      const hull = new THREE.Mesh(shareHull(m) ? (m.userData.hullGeometry || m.geometry) : hullGeometry(m.geometry), wclip ? outlineMatClip : outlineMat);
       hull.userData.isHull = true;
       hull.castShadow = false;
       hull.renderOrder = m.renderOrder;

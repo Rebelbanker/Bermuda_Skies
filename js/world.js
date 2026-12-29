@@ -119,15 +119,24 @@ export class World {
     const i0 = Math.floor(fx), j0 = Math.floor(fz);
     const c = this.classAt(x, z);
     if (c === CLS.SEA) return 0;
-    const slope = SHORE_SLOPE[c];
+    let slope = SHORE_SLOPE[c];
     if (slope === undefined) return Math.max(h, 0.6);                     // urban / pavement / airfield
+    // the south shore (js/shore-plan.js): steeper behind the cliffs, and behind a beach the ground rises from the back of the sand
+    const k0 = Math.floor((z - L.zmin) / L.res) * L.w + Math.floor((x - L.xmin) / L.res), south = this.south && this.south[k0] === 1 && c !== CLS.BEACH;
+    if (south) slope = Math.max(slope, 0.5);
     const cd = this._coast || (this._coast = coastDistance(this, SHORE_BAND));
     const tx = fx - i0, tz = fz - j0, W = L.w;
     const at = (i, j) => (i < 0 || j < 0 || i >= W || j >= L.h) ? SHORE_BAND + 1 : cd[j * W + i];
     const a = at(i0, j0), b = at(i0 + 1, j0), cc = at(i0, j0 + 1), d = at(i0 + 1, j0 + 1);
     const F = (a * (1 - tx) + b * tx) * (1 - tz) + (cc * (1 - tx) + d * tx) * tz;        // ~distance from the sea in cells (0 at the coast, rises inland)
     const s = Math.max(0, (F - 0.5) * L.res);
-    return Math.max(Math.min(h, slope * s), 0);
+    let cap = slope * s;
+    if (this.beachDist && c !== CLS.BEACH) {
+      const bt = (i, j) => (i < 0 || j < 0 || i >= W || j >= L.h) ? 12 : this.beachDist[j * W + i];
+      const B = (bt(i0, j0) * (1 - tx) + bt(i0 + 1, j0) * tx) * (1 - tz) + (bt(i0, j0 + 1) * (1 - tx) + bt(i0 + 1, j0 + 1) * tx) * tz;
+      if (B < 11) cap = Math.min(cap, SHORE_SLOPE[CLS.BEACH] * s + 0.55 * B * L.res);
+    }
+    return Math.max(Math.min(h, cap), 0);
   }
   /** Surface height used by physics: land follows the shore profile (0 at the waterline), sea = -depth (<= -2 m). */
   height(x, z) {

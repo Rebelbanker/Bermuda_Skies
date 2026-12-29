@@ -3,6 +3,7 @@ hump that grows out of the top instead of sitting on it. All windows and paint a
 import math
 import numpy as np
 from kit import *
+from shapes import PAINT
 
 class Hull:
     def __init__(self, keel, chine, chw, hw, roof, hump=None, hump_w=None, sweep=0.35, sweep_w=1.45, e=2.5):
@@ -84,12 +85,36 @@ class Hull:
         for (mm, grow, off) in ([(frame, 0.045, 0.02)] if frame else []) + [(m, 0.0, 0.036)]:
             ww, hh = w + 2 * grow, h + 2 * grow
             _, o = decal(lambda u, v: self.side(sd, z + u + shear * (v - 0.5), y + (v - 0.5) * hh, off),
-                         rrect(ww, hh, r + grow), name, mm, parent, nv=8, nu=4)
+                         rrect(ww, hh, r + grow), name, mm, parent, nv=8, nu=4, flags=PAINT)
             face_out(o, (0, y, z))
+
+    def glint(self, sd, z, y, w, h, m, parent, name):
+        """two slanting streaks of light on a window pane."""
+        for i, (c, d) in enumerate(((-0.16, 0.09), (0.02, 0.035))):
+            _, o = decal(lambda u, v: self.side(sd, z + u + (v - 0.5) * w * 0.4, y + (v - 0.5) * h * 0.78, 0.042),
+                         lambda v: ((c - d) * w, (c + d) * w), f'{name}_{i}', m, parent, nv=3, nu=1)
+            face_out(o, (0, y, z))
+
+    def joint(self, z, m, parent, name, w=0.016, off=0.007):
+        """a panel line round the hull above the chine."""
+        a, b = self.ring(z - w / 2), self.ring(z + w / 2)
+        n, nb = len(a), 8
+        out = []
+        for r in (a, b):
+            q = r[nb + 1:n - nb]
+            cy = (self.chine(z) + self.roof(z)) / 2
+            row = []
+            for x, y, zz in q:
+                d = math.hypot(x, y - cy) or 1.0
+                row.append((x + off * x / d, y + off * (y - cy) / d, zz))
+            out.append(row)
+        V, F, FM = loft(out, False, False, closed=False)
+        o = mesh(name, V, F, m, parent, FM, fix=False, flags=PAINT)
+        face_out(o, (0, (self.chine(z) + self.roof(z)) / 2, z))
 
     def stripe(self, sd, z0, z1, ylo, yhi, m, parent, name, off=0.016, n=110):
         _, o = decal(lambda u, v: self.side(sd, u, ylo(u) + (yhi(u) - ylo(u)) * v, off),
-                     lambda v: (z0, z1), name, m, parent, nv=3, nu=n)
+                     lambda v: (z0, z1), name, m, parent, nv=3, nu=n, flags=PAINT)
         face_out_axis(o, sd)
 
     def ring_band(self, z, th_lo, th_hi, m, parent, name):

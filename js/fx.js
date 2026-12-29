@@ -145,7 +145,7 @@ const rnd = (a) => (R() * 2 - 1) * a;
 // where each aircraft's effects come from, in the aircraft's body frame (-z forward, +x right, +y up)
 const SPEC = {
   jet: {
-    nozzles: [[0.35, -0.03, 7.35], [-0.35, -0.03, 7.35]], tips: [[4.58, -0.08, 2.6], [-4.58, -0.08, 2.6]], sprayH: 18, sprayW: 1.4, dustSize: 1.6,
+    nozzles: [[0.60, -0.265, 4.4], [-0.60, -0.265, 4.4]], tips: [[4.58, -0.08, 2.6], [-4.58, -0.08, 2.6]], sprayH: 18, sprayW: 1.4, dustSize: 1.6,
     mains: [[1.7, -1.6, 1.3], [-1.7, -1.6, 1.3]],
   },
   // the Lightning: two Avons one above the other, a big delta wing, tall mains

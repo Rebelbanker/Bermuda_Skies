@@ -1,12 +1,12 @@
-// The Royal Naval Dockyard, Ireland Island (the west end of Bermuda): King's Wharf with the cruise ship on its sea side,
-// the Keep with the Commissioner's House, the Casemates, the cement silos and the Dockyard marina.
+// The Royal Naval Dockyard, Ireland Island (the west end of Bermuda): the South Basin quay, the storage tanks and the marina.
+// King's Wharf, Heritage Wharf, the cruise ships, the Keep, the Clocktower and the Casemates are Blender models at their
+// true places on the map: js/landmarks.js.
 //
 // Two halves:
 //  * applyDockyardWorld(world)  — data fix-ups, run once when the world is loaded (before anything is built):
 //      - the low waterfront (the wharves, the reclaimed Heritage Wharf platform) is levelled to quay height: the 24 m
 //        elevation grid made it a 6-10 m cliff above the water, with the wharf apron sloping into the sea
-//      - the OpenStreetMap boxes that stand for the Keep, the Commissioner's House, the Casemates and the cement tanks
-//        are taken out (they are rebuilt below as real models)
+//      - the OpenStreetMap boxes that stand for the storage tanks are taken out (they are rebuilt below)
 //      - a "pier" mask (thin breakwater strips, the quays) that trees / grass / palms keep off: world.noVeg(x, z)
 //  * buildDockyard(scene, world, height) — the models.
 //
@@ -15,7 +15,6 @@
 import * as THREE from 'three';
 import { CLS } from './world.js';
 import { toonifyAircraft } from './look.js';
-import { loftRings } from './loft.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -23,7 +22,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export const QUAY_H = 2.7;                                  // top of the wharves above the sea
 const BOX = { x0: -15700, x1: -14200, z0: 3700, z1: 5100 };  // the Dockyard area the data fix-ups work in
 
-// King's Wharf: the seaward (south-east, Grassy Bay side) edge of the long apron along the Dockyard's shore
+// the South Basin quay: the seaward (south-east) edge of the long apron along the Dockyard's shore
 const EDGE_A = [-15094, 4777], EDGE_B = [-14733, 4524];
 const EL = Math.hypot(EDGE_B[0] - EDGE_A[0], EDGE_B[1] - EDGE_A[1]);
 export const QUAY = {
@@ -43,17 +42,7 @@ const onQuay = (x, z, margin = 0) => {
   return s > -QUAY.extraSW - margin && s < EL + QUAY.extraNE + margin && v > -QUAY.depth - margin && v < 3 + margin;
 };
 
-// the cruise ship: alongside King's Wharf, bow to the north-east, 4 m off the fenders
-export const SHIP = { len: 293, beam: 32, gap: 5.5, s: 255 };
-export function shipPose() {
-  const [x, z] = quayToWorld(SHIP.s, SHIP.gap + SHIP.beam / 2);
-  return { x, z, heading: Math.atan2(-QUAY.uz, QUAY.ux) };               // group.rotation.y: local +x (the bow) along the quay
-}
-
-// the landmarks (centres from the map; rot = the OSM footprint's rotation, radians)
-const KEEP = { x: -14962, z: 4403, w: 129, d: 91, rot: 102 * Math.PI / 180 };
-const HOUSE = { x: -14967, z: 4433 };
-const CASEMATES = { x: -15125, z: 4746 };
+// the cement and water tanks (centres from the map)
 const SILOS = [
   { x: -14885, z: 4498, r: 17.5, h: 30 }, { x: -14910, z: 4456, r: 17.5, h: 30 },
   { x: -14850, z: 4546, r: 7.6, h: 24 }, { x: -14865, z: 4556, r: 7.4, h: 24 },
@@ -121,7 +110,7 @@ export function applyDockyardWorld(w) {
     if (k < 0) return h;
     const q = onQuay(x, z, 28);
     const c = w.cls[Math.floor((z - L.zmin) / res) * L.w + Math.floor((x - L.xmin) / res)];
-    const herit = (c === CLS.URBAN || c === CLS.PAVE) && x > -15140 && x < -14690 && z > 4790 && z < 5010;   // Heritage Wharf: a reclaimed platform
+    const herit = (c === CLS.URBAN || c === CLS.PAVE) && x > -15140 && x < -14690 && z > 4790 && z < 5010;   // the reclaimed platform in the South Basin
     if (herit) return QUAY_H;
     if (!q && !((c === CLS.URBAN || c === CLS.PAVE) && dist[k] < 80)) return h;
     let wgt;
@@ -140,9 +129,6 @@ export function applyDockyardWorld(w) {
   for (let i = 0; i < B.length / 7; i++) {
     const b = B.subarray(i * 7, i * 7 + 7);
     const drop =
-      (near(b, KEEP.x, KEEP.z, 6) && b[2] > 100) ||                                  // the Keep outline
-      (near(b, HOUSE.x, HOUSE.z, 8) && b[2] < 20) ||                                  // the Commissioner's House
-      (near(b, CASEMATES.x, CASEMATES.z, 22) && b[2] > 25 && b[2] < 45) ||    // the Casemates pair
       (b[6] === 2 && SILOS.some((s) => near(b, s.x, s.z, 6)));                         // the cement tanks
     if (drop) { removed++; (w._dropLog ||= []).push(Array.from(b).map((v) => +v.toFixed(1))); continue; }
     keep.push(i);
@@ -216,7 +202,7 @@ function windowRow(count, spacing, w, h, mat, face, x0, y, zFace, dir = 1) {
   return im;
 }
 
-// ---- King's Wharf: the quay slab with fenders, bollards and lamp posts -------------------------------------------
+// ---- South Basin quay: the slab with fenders, bollards and lamp posts -------------------------------------------
 function buildQuay(group) {
   const len = EL + QUAY.extraSW + QUAY.extraNE, dep = QUAY.depth + 3;
   const slab = new THREE.Group();
@@ -242,163 +228,6 @@ function buildQuay(group) {
   group.add(bake(slab));
   // a low shed / terminal canopy each end, a gangway tower beside the ship
   return slab;
-}
-
-// ---- the cruise ship ---------------------------------------------------------------------------------------------
-function buildShip() {
-  const g = new THREE.Group();
-  const hullShape = new THREE.Shape();
-  const S = 0.5 * SHIP.beam / 16;                               // beam scale relative to the 32 m reference
-  hullShape.moveTo(-135, -16 * S); hullShape.lineTo(112, -16 * S);
-  hullShape.quadraticCurveTo(142, -12 * S, 158, 0); hullShape.quadraticCurveTo(142, 12 * S, 112, 16 * S);
-  hullShape.lineTo(-135, 16 * S); hullShape.quadraticCurveTo(-142, 0, -135, -16 * S);
-  const ext = (depth, y, mat, scale = 1) => {
-    const geo = new THREE.ExtrudeGeometry(hullShape, { depth, bevelEnabled: false });
-    geo.rotateX(-Math.PI / 2); geo.translate(0, y, 0);
-    const m = new THREE.Mesh(geo, mat);
-    m.scale.set(1, 1, scale);
-    g.add(m);
-    return m;
-  };
-  ext(4.2, 0, M.navy);                                         // dark blue to the waterline band
-  const top = ext(9.8, 4.2, M.white, 0.985);                   // white topsides
-  void top;
-  g.add(box(250, 0.5, 31.4, M.blue, -4, 4.2, 0));              // (deck lip under the topsides)
-  // decks: stepped, each with a dark window band
-  const decks = [[232, 29, 14.0, 3.6, -9], [218, 28, 17.6, 3.6, -12], [204, 27, 21.2, 3.6, -14], [188, 26, 24.8, 3.6, -16], [168, 24, 28.4, 3.6, -20], [140, 22, 32.0, 3.6, -26]];
-  for (const [len, wid, y, h, dx] of decks) {
-    g.add(box(len, h, wid, M.white, dx, y, 0));
-    g.add(box(len - 4, 1.3, wid + 0.12, M.glass, dx, y + 1.4, 0));             // window / balcony band
-    g.add(box(len, 0.28, wid + 0.4, M.grey, dx, y + h, 0));                     // deck edge
-  }
-  // bridge block forward, wings out to the sides
-  g.add(box(26, 5, 24, M.white, 92, 14.0, 0));
-  g.add(box(22, 4.2, 22, M.white, 94, 19, 0));
-  g.add(box(8, 3.6, 34, M.white, 96, 23.2, 0));
-  g.add(box(6.4, 1.6, 33, M.glassDk, 98, 24.3, 0));
-  g.add(box(4, 3.2, 20, M.glassDk, 102, 19.6, 0));
-  // funnel + radar mast
-  g.add(cyl(8.4, 6.6, 20, M.white, -42, 36, 0, 24));
-  g.add(cyl(6.7, 6.7, 6, M.blue, -42, 45, 0, 24));
-  g.add(cyl(7.0, 7.0, 3, M.dark, -42, 53, 0, 24));
-  g.add(cyl(0.5, 0.3, 24, M.grey, 90, 31.4, 0, 8));
-  g.add(box(6, 0.4, 0.4, M.grey, 90, 52, 0));
-  // lifeboats (orange) in two rows on the second deck, pool deck with a slide on the top deck
-  for (const sd of [-1, 1]) for (let k = 0; k < 8; k++) g.add(box(10, 3.4, 3.2, M.orange, -64 + k * 15, 15.4, sd * 15.2));
-  g.add(box(18, 0.4, 9, M.blue, -64, 40.0, 0)); g.add(cyl(1.2, 1.2, 8, M.red, -70, 40.2, 4, 10));
-  for (let k = 0; k < 6; k++) g.add(box(2, 0.2, 5, M.red, -90 + k * 4, 39.9, -8));
-  // bow detail and a stripe of the line's colour along the hull
-  g.add(box(266, 1.2, 32.4 * 0.985, M.blue, -4, 8.0, 0));
-  g.add(box(2, 3, 2, M.dark, 140, 11, 0));
-  return bake(g);
-}
-
-// ---- Keep + Commissioner's House ---------------------------------------------------------------------------------
-function buildKeep(height) {
-  const g = new THREE.Group();
-  // the fort: limestone curtain walls round the old footprint, round bastions on the corners, a gate on the quay side
-  const c = Math.cos(KEEP.rot), s = Math.sin(KEEP.rot);
-  const loc = (lx, lz) => [KEEP.x + lx * c - lz * s, KEEP.z + lx * s + lz * c];
-  const hw = KEEP.w / 2 - 3, hd = KEEP.d / 2 - 3;
-  const corners = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([a, b]) => loc(a, b));
-  const wallRun = (p, q, gap) => {
-    const len = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(2, Math.ceil(len / 5));
-    const rings = [];
-    const ux = (q[0] - p[0]) / len, uz = (q[1] - p[1]) / len, nx = -uz, nz = ux;
-    for (let i = 0; i <= n; i++) {
-      const t = i / n, x = p[0] + (q[0] - p[0]) * t, z = p[1] + (q[1] - p[1]) * t;
-      if (gap && Math.abs(t - 0.5) < gap / len) { if (rings.length > 1) { g.add(new THREE.Mesh(loftRings(rings.slice()), M.stone)); } rings.length = 0; continue; }
-      const gy = Math.max(height(x, z), 0.6);
-      const th = 1.6, yb = gy - 2.5, yt = gy + 5.8;
-      const ring = [[-th, yb], [-th, yt], [th, yt], [th, yb]].map(([o, y]) => new THREE.Vector3(x + nx * o, y, z + nz * o));
-      rings.push(ring);
-    }
-    if (rings.length > 1) g.add(new THREE.Mesh(loftRings(rings, { capStart: true, capEnd: true }), M.stone));
-    // crenellation line: a thin darker cap
-    return len;
-  };
-  // gate on the side facing the quay (+local z side if it points south-east)
-  const gateSide = (loc(0, hd)[0] - loc(0, -hd)[0]) * QUAY.nx + (loc(0, hd)[1] - loc(0, -hd)[1]) * QUAY.nz > 0 ? 2 : 0;
-  for (let k = 0; k < 4; k++) wallRun(corners[k], corners[(k + 1) % 4], k === gateSide ? 9 : 0);
-  for (const [x, z] of corners) {
-    const gy = Math.max(height(x, z), 0.6);
-    const t = cyl(6.6, 6.2, gy + 9.5, M.stoneDk, x, -2.5, z, 16); t.scale.y = 1; g.add(t);
-    g.add(cyl(7.2, 7.2, 0.8, M.stone, x, gy + 6.8, z, 16));
-    g.add(cyl(5.2, 0.4, 3, M.slate, x, gy + 7.6, z, 12));
-  }
-  // gate towers
-  {
-    const [gx, gz] = loc(0, gateSide === 2 ? hd : -hd);
-    const gy = Math.max(height(gx, gz), 0.6);
-    for (const o of [-6.5, 6.5]) {
-      const ox = gx + c * o, oz = gz + s * o;
-      g.add(box(5, gy + 9, 5, M.stoneDk, ox, -2.5, oz));
-      g.add(cyl(0.4, 3.6, 3, M.slate, ox, gy + 6.5, oz, 4));
-    }
-  }
-  // the Commissioner's House inside
-  const gy = Math.max(height(HOUSE.x, HOUSE.z), 0.6);
-  const h = new THREE.Group();
-  const LEN = 46, DEP = 15;
-  h.add(box(LEN, 4.4, DEP, M.stone, 0, -2, 0));                      // stone ground floor / plinth
-  h.add(box(LEN - 1.5, 4.0, DEP - 1.4, M.cream, 0, 2.4, 0));        // first floor
-  h.add(box(LEN - 3, 3.8, DEP - 2.8, M.cream, 0, 6.4, 0));          // second floor
-  // two tiers of iron verandas, all round
-  for (const [y, inset] of [[2.3, 0.0], [6.3, 0.7]]) {
-    const L2 = LEN + 1.6 - inset * 2, D2 = DEP + 1.6 - inset * 2;
-    h.add(box(L2, 0.22, D2, M.white, 0, y, 0));
-    for (const sz of [-1, 1]) {
-      h.add(box(L2, 0.9, 0.1, M.white, 0, y + 0.22, sz * (D2 / 2 - 0.05)));
-      for (let k = -Math.floor(L2 / 5); k <= Math.floor(L2 / 5); k++) h.add(box(0.22, 3.9, 0.22, M.white, k * 4.6, y + 0.22, sz * (D2 / 2 - 0.15)));
-    }
-    for (const sx of [-1, 1]) h.add(box(0.1, 0.9, D2, M.white, sx * (L2 / 2 - 0.05), y + 0.22, 0));
-  }
-  h.add(gableRoof(LEN - 4, DEP - 4, 4.4, M.slate, 1.2).translateY(10.2));
-  for (const cx of [-12, 12]) h.add(box(1.6, 3.6, 1.6, M.stoneDk, cx, 12.5, 0));
-  // windows, three rows front and back
-  for (const sz of [-1, 1]) {
-    const zFace = sz * (DEP / 2 + 0.1);
-    for (const [y, nwin] of [[0.8, 9], [4.6, 9], [8.2, 8]]) {
-      const wr = windowRow(nwin, 4.6, 1.5, 2.2, M.glassDk, 0, -((nwin - 1) * 4.6) / 2, y + 1.1, sz * (DEP / 2 - (y > 6 ? 1.4 : 0.7)), sz);
-      void zFace;
-      h.add(wr);
-    }
-  }
-  h.position.set(HOUSE.x, gy + 2.0, HOUSE.z);
-  h.rotation.y = -KEEP.rot;                                         // long side along the fort's long axis
-  g.add(bake(h));
-  return bake(g);
-}
-
-// ---- the Casemates: a long two-storey limestone barracks with arched openings ------------------------------------
-function buildCasemates(height) {
-  const g = new THREE.Group();
-  const LEN = 74, DEP = 17;
-  const gy = Math.max(height(CASEMATES.x, CASEMATES.z), 0.6);
-  g.add(box(LEN, 9.4, DEP, M.stone, 0, -2, 0));
-  g.add(box(LEN + 0.6, 0.5, DEP + 0.6, M.stoneDk, 0, 3.6, 0));       // string course
-  g.add(gableRoof(LEN, DEP, 3.6, M.roofRed, 0.9).translateY(7.4));
-  for (const cx of [-24, 0, 24]) g.add(box(1.8, 4.5, 1.8, M.stoneDk, cx, 10, 0));
-  // arches: dark arched openings in two rows, front and back
-  const arch = new THREE.Shape();
-  arch.moveTo(-1.1, 0); arch.lineTo(1.1, 0); arch.lineTo(1.1, 2.2); arch.absarc(0, 2.2, 1.1, 0, Math.PI, false); arch.lineTo(-1.1, 0);
-  const archGeo = new THREE.ShapeGeometry(arch, 8);
-  const N = 12;
-  const im = new THREE.InstancedMesh(archGeo, M.glassDk, N * 2 * 2);
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), pos = new THREE.Vector3();
-  let k = 0;
-  for (const sz of [-1, 1]) for (const [y, scl] of [[-0.8, 1.25], [3.9, 0.85]]) for (let i = 0; i < N; i++) {
-    q.setFromEuler(new THREE.Euler(0, sz > 0 ? 0 : Math.PI, 0));
-    pos.set(-LEN / 2 + 4 + i * ((LEN - 8) / (N - 1)), y, sz * (DEP / 2 + 0.06));
-    sc.set(scl * 0.9, scl, 1);
-    m4.compose(pos, q, sc);
-    im.setMatrixAt(k++, m4);
-  }
-  im.userData.noToon = true;
-  g.add(im);
-  g.position.set(CASEMATES.x, gy + 2.0, CASEMATES.z);
-  g.rotation.y = Math.atan2(-QUAY.uz, QUAY.ux);                         // long side along the quay
-  return bake(g);
 }
 
 // ---- cement silos -------------------------------------------------------------------------------------------------
@@ -535,35 +364,13 @@ export function buildDockyard(scene, world, height) {
   const quay = new THREE.Group();
   buildQuay(quay);
   root.add(quay);
-  // the cruise ship, port side to the fenders, with mooring lines
-  const ship = buildShip();
-  const sp = shipPose();
-  ship.position.set(sp.x, 0, sp.z);
-  ship.rotation.y = sp.heading;
-  root.add(ship);
-  const lines = new THREE.Group();
-  for (const sOff of [-118, -92, 72, 100, 124]) {
-    const sShip = SHIP.s + sOff;
-    const [lx, lz] = quayToWorld(sShip, SHIP.gap + 0.4);
-    const [bx, bz] = quayToWorld(sShip + (sOff < 0 ? -9 : 9), -0.3);
-    lines.add(bar([lx, 8.5, lz], [bx, QUAY_H + 0.5, bz], 0.07, M.rope, 4));
-  }
-  root.add(lines);
-  // gangways
-  for (const sOff of [-30, 40]) {
-    const [ax, az] = quayToWorld(SHIP.s + sOff, -2);
-    const [bx, bz] = quayToWorld(SHIP.s + sOff, SHIP.gap + 0.5);
-    lines.add(bar([ax, QUAY_H + 0.3, az], [bx, 6.2, bz], 0.6, M.grey, 4));
-  }
-  const keep = buildKeep(height);
-  const cas = buildCasemates(height);
   const silos = buildSilos(height);
   const marina = buildMarina(world);
-  root.add(keep, cas, silos, marina);
+  root.add(silos, marina);
   scene.add(root);
   // the cartoon look: banded toon shading + outlines; everything near the water is cut at the sea level
   toonifyAircraft(root, { outline: true, waterClip: true });
-  return { root, ship, quay, keep, cas, silos, marina, boats: marina.userData.boats, shipPose: sp };
+  return { root, quay, silos, marina, boats: marina.userData.boats };
 }
 
 // shared building helpers (js/seabase.js uses the same materials and the mesh merger)

@@ -37,6 +37,7 @@
 // gravity `cg` (same coordinates). state.pos is the CG; state.vpos is the 3D model's origin.
 
 import { v3, add, sub, scale, dot, cross, len, norm, clamp, qNorm, qMul, qConj, qRotate, qRotateInv, qFromEulerYXZ, qToEulerYXZ } from './math3d.js';
+import { hitSolid } from './shore-solid.js';
 
 export const G = 9.81;
 export const RHO = 1.225;               // sea level, ISA (no altitude effects yet)
@@ -161,7 +162,7 @@ const pointV = (st, r) => add(st.vel, qRotate(st.q, cross(st.omega, r)));
 // ---------------------------------------------------------------------------------------------
 // the model
 // ---------------------------------------------------------------------------------------------
-export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
+export function createFlightModel({ groundHeight, airframe, waterLevel = 0, solids = null }) {
   if (!airframe) throw new Error('createFlightModel: airframe required');
   const AF = airframe;
   const ppg = AF.kind === 'ppg';
@@ -416,10 +417,59 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
   // ===========================================================================================
   // ground contact (spring-damper points on the main body) -> body-axis forces / moments
   // ===========================================================================================
+  // Solid rocks (js/shore-solid.js): the contact points, plus points along the wing and the fuselage so nothing slips between them.
+  const probes = [];
+  if (solids) {
+    const at = (re) => B.contacts.find((c) => re.test(c.name)), line = (a, b, step = 1.5) => {
+      if (!a || !b) return;
+      const d = sub(b, a), n = Math.ceil(len(d) / step);
+      for (let i = 1; i < n; i++) probes.push({ name: 'probe', type: 'probe', r: add(a, scale(d, i / n)) });
+    };
+    probes.push({ name: 'probe', type: 'probe', r: V0() });
+    const tR = at(/^tipR/), tL = at(/^tipL/), nose = at(/^(noseCone|spinner)/), tail = at(/^tail/);
+    if (tR && tL) { const mid = v3(0, (tR.r.y + tL.r.y) / 2, 0); line(tR.r, mid); line(mid, tL.r); }
+    if (nose) { line(nose.r, V0()); }
+    if (tail) line(V0(), tail.r);
+    const foot = at(/^footR/), head = at(/^head/);
+    if (foot && head) line(v3(0, foot.r.y, foot.r.z), head.r, 0.3);          // the paraglider pilot, boots to helmet
+  }
+  const reach = !solids ? 0 : Math.max(...B.contacts.map((c) => len(c.r))) + (twoBody ? 14 : 0);
+  let nearRocks = [], nearAt = null, nearTop = 0;
+  /** the rocks worth testing around here (looked up again every 8 m) */
+  function rocksNear(p) {
+    if (noCollapse) return false;                       // the hidden settling flight before an air start flies through everything
+    if (!nearAt || Math.hypot(p.x - nearAt.x, p.z - nearAt.z) > 8) {
+      nearAt = { x: p.x, z: p.z }; nearRocks = solids.near(p.x, p.z, reach + 10);
+      nearTop = nearRocks.reduce((m, o) => Math.max(m, o.hi), 0);
+    }
+    return nearRocks.length > 0 && p.y - reach < nearTop;
+  }
+  /** One point of the main body against the rocks: a hard knock is a crash, a gentle one pushes back along the rock face. */
+  function rockContact(st, c, pw, ctl) {
+    const hit = hitSolid(nearRocks, pw);
+    if (!hit) return null;
+    const soft = c.type === 'feet' || c.type === 'wheel' || c.type === 'skid', vw = pointV(st, c.r), vn = -dot(vw, hit.n), v = len(vw);
+    if (vn > (soft ? AF.limits.hardLandVy : 2) || (hit.depth > 0.5 && v > 2)) return { crash: /^(umbrella|stairs|deck)/.test(hit.k) ? 'beach' : 'rocks' };
+    const k = soft ? c.k : B.mass * G / 0.15, d = soft ? c.c : B.mass * 5;
+    const Fn = clamp(k * hit.depth + d * vn, 0, B.mass * G * 6);
+    const vt = add(vw, scale(hit.n, vn)), vtl = len(vt), mu = c.type === 'feet' ? (ctl.brakes ? 0.9 : 0.3) : 0.6;
+    const f = add(scale(hit.n, Fn), scale(vt, -Fn * mu * Math.tanh(vtl / 0.2) / Math.max(vtl, 1e-6)));
+    return { f: qRotateInv(st.q, f), load: soft && c.type !== 'skid' ? Fn * hit.n.y : 0, vn };
+  }
+
   function contactForces(st, ctl) {
     let F = V0(), M = V0();
     let gearLoad = 0, crashWhy = '', afloat = false;
     const fwdW = qRotate(st.q, v3(0, 0, -1));
+    const rocky = solids !== null && rocksNear(st.pos);
+    if (rocky) for (const c of [...B.contacts, ...probes]) {
+      if (c.retract && !ctl.gearDown) continue;
+      const r = rockContact(st, c, pointW(st, c.r), ctl);
+      if (!r) continue;
+      if (r.crash) { crashWhy = r.crash; break; }
+      F = add(F, r.f); M = add(M, cross(c.r, r.f));
+      if (r.load > 0) { gearLoad += r.load; maxSinkContact = Math.max(maxSinkContact, r.vn); }
+    }
     for (const c of B.contacts) {
       c.load = 0; c.pen = 0;
       if (c.retract && !ctl.gearDown) continue;
@@ -830,6 +880,14 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0 }) {
         M = add(M, v3(-kb * (e.pitch - AF.balance.pitch) - cb * main.omega.x,
           (-(ctl.steer || 0) * 0.9 - main.omega.y) * AF.balance.turn * share,
           -kb * e.roll - cb * main.omega.z));
+      }
+      // ---- the wing against the rocks: cells that hit fold up, and the rest is held off the rock face ----
+      if (solids && rocksNear(main.pos)) for (const p of C.panels) {
+        const hit = hitSolid(nearRocks, pointW(cs, p.r));
+        if (!hit) continue;
+        const vn = -dot(pointV(cs, p.r), hit.n), fcB = qRotateInv(cs.q, scale(hit.n, clamp(900 * hit.depth + 40 * vn, 0, 1500)));
+        Fc = add(Fc, fcB); Mc = add(Mc, cross(p.r, fcB));
+        if (!s.onGround && p.kind === 'canopy') p.infl = Math.max(0, p.infl - h / 0.03);
       }
       integrate(C, cs, Fc, Mc, h);
       // ---- cells collapse when their riser goes slack or the air hits them from above / behind ----

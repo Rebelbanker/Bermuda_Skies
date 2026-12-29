@@ -5,6 +5,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from kit import *
 from hull import *
 from parts import engine
+from shapes import *
 
 reset()
 alu = mat('alu', 0xdbe2ea, 0.55, 0.35)
@@ -19,6 +20,10 @@ door = mat('door', 0xdbe2ea, 0.0, 0.6)
 black = mat('black', 0x15181d, 0.1, 0.8)
 blade = mat('blade', 0x3a3f47, 0.5, 0.45)
 yellow = mat('yellow', 0xf2c32b, 0.05, 0.5)
+seam_m = mat('line', 0x9aa5b2, 0.0, 0.8)
+glint = mat('glint', 0x8fc4ea, kind='glass')
+red = mat('red', 0xc8322f, 0.0, 0.55)
+lamp = mat('lamp', 0xfff3c0, kind='glass')
 
 root = node('model')
 shell = node('shell', parent=root)          # hidden from the cockpit seat
@@ -51,12 +56,14 @@ for k, (x0, x1) in enumerate([(-1.22, -0.84), (-0.76, -0.40), (-0.33, -0.04), (0
 for sd in (-1, 1):
     for k, z in enumerate([-10.95, -10.3, -9.65]):
         H.window(sd, z, 5.92 + 0.04 * k, 0.5, 0.38, 0.08, glass, shell, f'bridge{sd}{k}', frame=dark)
+        H.glint(sd, z, 5.92 + 0.04 * k, 0.5, 0.38, glint, shell, f'gbridge{sd}{k}')
     for k, z in enumerate([-7.9, -6.4]):                                                   # crew rest / cargo hold
         H.window(sd, z, 5.82, 0.34, 0.34, 0.17, glass, shell, f'upper{sd}{k}', frame=frame)
     # passenger deck: the row of compartments
     for k, z in enumerate([-9.6, -8.35, -7.1, -5.85, -4.6, -3.35, -2.1, -0.85, 0.4, 1.65, 2.9, 4.15, 5.4, 6.65, 7.9]):
         y = 3.55 + max(0, z - 3) * 0.09
         H.window(sd, z, y, 0.5, 0.46, 0.14, glass, shell, f'pax{sd}{k}', frame=frame)
+        H.glint(sd, z, y, 0.5, 0.46, glint, shell, f'gpax{sd}{k}')
     for k, z in enumerate([-13.0, -11.6]):                                                 # bow portholes
         H.window(sd, z, 3.35, 0.3, 0.3, 0.15, glass, shell, f'bow{sd}{k}', frame=frame)
     # cheat line, sweeping up into the tail
@@ -64,13 +71,27 @@ for sd in (-1, 1):
     wid = Curve([(-14.3, 0.08), (-12, 0.38), (2, 0.42), (11, 0.3), (16.6, 0.05)])
     H.stripe(sd, -14.3, 16.6, lambda z: line(z) - wid(z) / 2, lambda z: line(z) + wid(z) / 2, blue, shell, f'cheat{sd}')
     H.stripe(sd, -14.2, 16.4, lambda z: line(z) - wid(z) / 2 - 0.16, lambda z: line(z) - wid(z) / 2 - 0.09, blue, shell, f'pin{sd}')
-    text_mesh('DIXIE CLIPPER', 0.36, lambda a, b, s=sd: H.side(s, -11.0 - s * a, 3.95 + b, 0.03), f'name{sd}', black, shell)
+    text_mesh('DIXIE CLIPPER', 0.36, lambda a, b, s=sd: H.side(s, -10.1 - s * a, 3.95 + b, 0.03), f'name{sd}', black, shell, flags=PAINT)
+    text_mesh('PAN AMERICAN AIRWAYS', 0.4, lambda a, b, s=sd: H.side(s, 6.1 - s * a, 4.48 + b, 0.02), f'airline{sd}', blue, shell, flags=PAINT)
+    # the American flag the Clippers wore on the bow, union towards the nose
+    fz, fy, fw, fh = -13.0, 3.84, 1.0, 0.6
+    fl = lambda u, v, o: H.side(sd, fz + u * fw, fy + v * fh, o)
+    for k in range(7):
+        sheet(f'fstripe{sd}{k}', lambda u, v: fl(u, v, 0.05), 0, 1, k / 7, (k + 1) / 7, red if k % 2 == 0 else white, shell, nu=8, nv=1, out=(sd, 0, 0))
+    sheet(f'funion{sd}', lambda u, v: fl(u, v, 0.06), 0, 0.42, 3 / 7, 1, blue, shell, nu=5, nv=4, out=(sd, 0, 0))
+    for k in range(9):
+        a0, b0 = 0.07 + 0.14 * (k % 3), 0.51 + 0.17 * (k // 3)
+        sheet(f'fstar{sd}{k}', lambda a, r: fl(a0 + r * math.cos(a) / fw, b0 + r * math.sin(a) / fh, 0.068), 0, 2 * math.pi, 0, 0.028, white, shell, nu=6, nv=1, out=(sd, 0, 0))
+    pipe(f'chine{sd}', [H.side(sd, z, H.chine(z) + 0.02, 0.0) for z in (-14.2, -13.4, -12.2, -10, -6, 0.5)], 0.045, alu, shell, n=6, sub=5)       # spray rail
+    rbox(f'handle{sd}', H.side(sd, -0.02, 2.3, 0.05), (0.03, 0.04, 0.16), 0.01, dark, shell, flags=FLAT)
     # boarding door above the sea wing
     H.window(sd, -0.22, 2.3, 0.66, 1.05, 0.16, door, shell, f'door{sd}', frame=frame)
+for k, z in enumerate((-13.75, -12.5, -8.9, -5.2, -1.45, 2.3, 6.0, 9.2, 12.0, 14.4)):
+    H.joint(z, seam_m, shell, f'hjoint{k}', w=0.03, off=0.01)
 # mooring hatch on the nose deck: a flush round hatch
 for rr, mm, off in ((0.33, frame, 0.02), (0.27, alu, 0.03)):
     V = [(rr * math.cos(t), H.y_top(-13.15 + rr * math.sin(t), rr * math.cos(t)) + off, -13.15 + rr * math.sin(t)) for t in [k * math.pi / 12 for k in range(24)]]
-    mesh(f'hatch{int(off * 100)}', V + [(0, H.y_top(-13.15, 0) + off, -13.15)], [(k, 24, (k + 1) % 24) for k in range(24)], mm, shell, flags=('noToon',))
+    mesh(f'hatch{int(off * 100)}', V + [(0, H.y_top(-13.15, 0) + off, -13.15)], [(k, 24, (k + 1) % 24) for k in range(24)], mm, shell, flags=PAINT)
 
 # ------------------------------------------------------------------------------------------------ sea wings (sponsons)
 for sd in (-1, 1):
@@ -102,7 +123,15 @@ for sd, S in ((-1, 'L'), (1, 'R')):
     def wing_top(x, u, off=0.02):
         s = sec(x)
         return (x, s['y'] + naca(u, s['t']) * s['c'] + off, s['zle'] + u * s['c'])
-    text_mesh('NC 18605', 1.25, lambda a, b: wing_top(sd * 17.0 + a * 1.0, (0.55 - b / sec(sd * 17)['c']) if True else 0), f'reg{S}', black, body) if sd < 0 else None
+    text_mesh('NC 18605', 1.25, lambda a, b: wing_top(sd * 17.0 + a * 1.0, 0.55 - b / sec(sd * 17)['c']), f'reg{S}', black, body, flags=PAINT) if sd < 0 else None
+    for k, x in enumerate((2.6, 4.4, 8.3, 10.4, 13.5, 15.2, 19.8, 21.6)):                    # rib lines, spar line, wing walk, filler caps
+        sheet(f'rib{S}{k}', lambda u, d: wing_top(sd * (x + d), u, 0.012), 0.05, UH - 0.01, -0.015, 0.015, seam_m, body, nu=14, nv=1)
+    sheet(f'spar{S}', lambda x, d: wing_top(sd * x, 0.3 + d / sec(x)['c'], 0.012), 1.5, 22.0, -0.015, 0.015, seam_m, body, nu=30, nv=1)
+    sheet(f'walk{S}', lambda x, u: wing_top(sd * x, u, 0.014), 1.5, 2.3, 0.12, 0.7, dark, body, nu=3, nv=12)
+    for k, x in enumerate((5.2, 9.4)):
+        sheet(f'cap{S}{k}', lambda a, r: wing_top(sd * x + r * math.cos(a), 0.4 + r * math.sin(a) / 6, 0.016), 0, 2 * math.pi, 0, 0.16, red, body, nu=16, nv=1)
+    s9 = sec(9.4)
+    ball(f'light{S}', (sd * 9.4, s9['y'], s9['zle'] + 0.06), (0.26, 0.14, 0.1), lamp, body, n=14, flags=FLAT)
 
 # ------------------------------------------------------------------------------------------------ four Wright Twin Cyclones
 em = dict(cowl=alu, ring=blue, dark=dark, metal=metal, blade=blade, tip=yellow)
@@ -143,6 +172,9 @@ fin(0, 5.2, 9.05, 14.9, 3.9, 'fin_c', None)
 for sd, S in ((-1, 'L'), (1, 'R')):
     fin(sd * 6.48, TY - 1.05, TY + 2.7, 15.25, 2.9, f'fin{S}', f'rudder{S}')
 
+# direction-finding loop behind the bridge
+ring('df_loop', (0, 7.22, -9.3), 0.3, 0.04, dark, body, n=28, nt=8, axis='x')
+tube((0, 6.7, -9.3), (0, 6.94, -9.3), 0.06, name='df_post', m=alu, parent=body)
 # aerial mast and wire
 tube((0, 6.7, -7.0), (0, 7.75, -6.7), 0.045, 0.02, name='mast', m=dark, parent=body)
 tube((0, 7.7, -6.7), (0, 9.0, 15.3), 0.012, name='aerial', m=dark, parent=body, flags=('noOutline',))

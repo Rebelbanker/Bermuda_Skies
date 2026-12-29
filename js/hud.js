@@ -149,9 +149,101 @@ export class HUD {
     ctx.textBaseline = 'middle';
     // F1 with the overlay off (Y; the default for the Goose, Clipper, ultralight and paraglider, which read their own steam
     // gauges): only the lite overlay (hints, warnings, status). F2 is always the full HUD
-    if (s.view === 'cockpit' && s.overlay === false) this.drawCockpitLite(s);
+    this.sightStep(s, dt);
+    if (s.view === 'cockpit' && s.sight) { this.drawGunsight(s); this.drawCockpitLite(s); }      // the Lightning: its own gunsight (Y: the numbers beside it)
+    else if (s.view === 'cockpit' && s.overlay === false) this.drawCockpitLite(s);
     else if (s.view === 'cockpit' || s.view === 'hud') this.drawFighterHUD(s);
     else this.drawStrip(s);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lightning F.6: the Light Fighter Sight (RAF AP 101B-1003). A lamp-lit gyro gunsight, reflected in a glass above the coaming:
+  // a pipper inside three broken circles (8.25, 17.5 and 35 mils), a short line on each side lying in the plane of the wings
+  // (70 mils tip to tip), and two event marks below: "A" = missile acquired, a round spot = target in range. The gyro makes the
+  // mark lag behind the nose in a turn, up to 12 degrees. The real sight shows no speed, height, heading or horizon; those are on
+  // the panel, so the few numbers beside the glass are the game's own help (Y hides them, D thins them out).
+  // Drawn three times real size, or it would be a 40-pixel blob on a screen.
+  // ---------------------------------------------------------------------------
+  sightStep(s, dt) {
+    if (!s.sight || !s.omega) return;
+    const lim = Math.tan(12 * D2R), k = 1 - Math.exp(-Math.min(dt, 0.1) / 0.22), g = this.gyro || (this.gyro = { x: 0, y: 0 });
+    let x = s.omega.y * 0.45, y = -s.omega.x * 0.45;                     // body rates: + yaw = left, + pitch = nose up; the mark trails
+    const m = Math.hypot(x, y); if (m > lim) { x *= lim / m; y *= lim / m; }
+    g.x += (x - g.x) * k; g.y += (y - g.y) * k;
+  }
+
+  // the aiming mark at (x, y); `mil` = pixels per milliradian
+  sightMark(x, y, mil, col, lw) {
+    const ctx = this.ctx;
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = lw; ctx.lineCap = 'butt';
+    for (const [d, n, gap] of [[35, 8, 0.24], [17.5, 4, 0.42], [8.25, 4, 0.55]]) {
+      const r = d / 2 * mil;
+      for (let i = 0; i < n; i++) { const a = (i + 0.5) * 2 * Math.PI / n, half = Math.PI / n * (1 - gap); ctx.beginPath(); ctx.arc(x, y, r, a - half, a + half); ctx.stroke(); }
+    }
+    ctx.beginPath();
+    for (const q of [-1, 1]) { ctx.moveTo(x + q * 21 * mil, y); ctx.lineTo(x + q * 35 * mil, y); }
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, Math.max(1.8, 1.5 * mil), 0, Math.PI * 2); ctx.fill();
+  }
+
+  // is the ground or sea along the sightline inside the missile range gate? (3,000-6,000 ft low down, 5,000-10,000 ft above 15,000 ft)
+  inRange(s) {
+    const dive = Math.sin(-s.pitchDeg * D2R);
+    if (dive < 0.02 || s.onGround) return false;
+    const r = s.aglFt / dive, high = s.altFt > 15000;
+    return high ? r > 5000 && r < 10000 : r > 3000 && r < 6000;
+  }
+
+  drawGunsight(s) {
+    const ctx = this.ctx, w = this.w, h = this.h, cx = w / 2, cy = h / 2;
+    const f = (h / 2) / Math.tan(((s.fov || 72) * D2R) / 2), B = s.brightness ?? 0.9;
+    const pts = s.sight.map(([x, y]) => [cx + x * f, cy - y * f]);
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const gL = Math.min(...xs), gR = Math.max(...xs), gT = Math.min(...ys), gB = Math.max(...ys);
+    const amber = (a) => `rgba(255,186,82,${Math.min(1, a * (0.35 + 0.72 * B)).toFixed(3)})`;
+    const mil = f / 1000 * 3, lw = Math.max(1.8, h / 400);
+    ctx.save();
+    // ---- the glass and, only inside it, the reflected picture
+    ctx.save();
+    ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath();
+    ctx.fillStyle = 'rgba(196,226,240,0.07)'; ctx.fill();
+    ctx.clip();
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    ctx.beginPath(); ctx.moveTo(gL, gT + (gB - gT) * 0.55); ctx.lineTo(gL + (gR - gL) * 0.42, gT); ctx.lineTo(gL + (gR - gL) * 0.62, gT); ctx.lineTo(gL, gT + (gB - gT) * 0.82); ctx.fill();
+    const g = this.gyro || { x: 0, y: 0 };
+    const mx = Math.min(gR - 18 * mil, Math.max(gL + 18 * mil, cx + g.x * f)), my = Math.min(gB - 18 * mil, Math.max(gT + 24 * mil, cy - g.y * f));
+    ctx.shadowBlur = 0;
+    this.sightMark(mx, my, mil, `rgba(40,16,0,${(0.5 * B).toFixed(2)})`, lw * 2.4);        // a dark edge, so the mark reads on bright cloud
+    ctx.shadowColor = amber(0.9); ctx.shadowBlur = 6;
+    this.sightMark(mx, my, mil, amber(1), lw);
+    const ey = Math.min(gB - 5 * mil, my + 25 * mil), on = this.inRange(s);
+    ctx.font = `bold ${Math.round(9 * mil)}px system-ui, Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = amber(0.22); ctx.shadowBlur = 0; ctx.fillText('A', mx - 13 * mil, ey);           // never lit: the game carries no missiles
+    ctx.beginPath(); ctx.arc(mx + 13 * mil, ey, 3 * mil, 0, Math.PI * 2);
+    if (on) { ctx.fillStyle = amber(1); ctx.shadowBlur = 8; ctx.fill(); } else { ctx.strokeStyle = amber(0.22); ctx.lineWidth = lw * 0.8; ctx.stroke(); }
+    ctx.restore();
+
+    // ---- the game's own help beside the glass
+    const dcl = s.declutter || 0;
+    if (s.overlay !== false && dcl < 2) {
+      const fs = Math.max(13, Math.round(Math.min(h * 0.024, w * 0.016)));
+      const put = (t, x, y, px, a, align) => {
+        ctx.font = `bold ${Math.round(px)}px "SF Mono", Menlo, Consolas, monospace`; ctx.textAlign = align; ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(12,18,26,0.62)'; ctx.lineWidth = px * 0.24; ctx.strokeText(t, x, y); ctx.fillStyle = `rgba(255,226,170,${a})`; ctx.fillText(t, x, y);
+      };
+      const L = gL - fs * 0.9, R = gR + fs * 0.9, y = (gT + gB) / 2;
+      put(String(Math.round(Math.max(0, s.speedKt))), L, y - fs * 0.9, fs * 1.35, 1, 'right');
+      put(Math.max(0, Math.round(s.altFt)).toLocaleString('en-US'), R, y - fs * 0.9, fs * 1.35, 1, 'left');
+      if (dcl < 1) {
+        put(`M ${Math.max(0, s.mach || 0).toFixed(2)}`, L, y + fs * 0.5, fs * 0.9, 0.95, 'right');
+        put(`G ${(s.gLoad ?? 1).toFixed(1)}`, L, y + fs * 1.6, fs * 0.9, 0.95, 'right');
+        const v = Math.round(s.vsiFpm / 50) * 50;
+        put(`${v >= 0 ? '+' : ''}${v}`, R, y + fs * 0.5, fs * 0.9, 0.95, 'left');
+        if (s.aglFt < 3000 && !s.onGround) put(`R ${Math.max(0, Math.round(s.aglFt / 10) * 10)}`, R, y + fs * 1.6, fs * 0.9, 0.95, 'left');
+        put(`${String(Math.round(s.heading) % 360).padStart(3, '0')}°`, cx, gT - fs * 0.9, fs * 1.1, 1, 'center');
+      }
+    }
+    ctx.restore();
   }
 
   // ---------------------------------------------------------------------------
@@ -225,13 +317,19 @@ export class HUD {
     }
     ctx.restore();
 
-    // ---- boresight / waterline (fixed: where the nose points) ----
-    ctx.beginPath();
-    ctx.moveTo(cx - fs * 1.7, cy); ctx.lineTo(cx - fs * 0.8, cy);
-    ctx.lineTo(cx - fs * 0.4, cy + fs * 0.55); ctx.lineTo(cx, cy);
-    ctx.lineTo(cx + fs * 0.4, cy + fs * 0.55); ctx.lineTo(cx + fs * 0.8, cy);
-    ctx.lineTo(cx + fs * 1.7, cy);
-    ctx.stroke();
+    // ---- boresight (fixed: where the nose points): the Lightning shows its gunsight mark, the others a waterline W ----
+    if (s.sight) {
+      ctx.save(); ctx.shadowColor = `rgba(255,170,60,${0.6 * B})`;
+      this.sightMark(cx, cy, f / 1000 * 1.6, `rgba(255,192,92,${B.toFixed(3)})`, Math.max(1.5, h / 560));
+      ctx.restore();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(cx - fs * 1.7, cy); ctx.lineTo(cx - fs * 0.8, cy);
+      ctx.lineTo(cx - fs * 0.4, cy + fs * 0.55); ctx.lineTo(cx, cy);
+      ctx.lineTo(cx + fs * 0.4, cy + fs * 0.55); ctx.lineTo(cx + fs * 0.8, cy);
+      ctx.lineTo(cx + fs * 1.7, cy);
+      ctx.stroke();
+    }
 
     // ---- flight path marker (where the jet is actually going) ----
     if (s.velF > 5) {
@@ -470,23 +568,26 @@ export class HUD {
     // status tags, bottom left
     const hc = s.hudCfg || {};
     const tags = [`THR ${Math.round((s.throttle || 0) * 100)}%`];
-    if (hc.gear) tags.push(s.gearDown ? 'WHEELS DN' : 'WHEELS UP');
+    if (hc.gear) tags.push(hc.classic ? (s.gearDown ? 'WHEELS DN' : 'WHEELS UP') : (s.gearDown ? 'GEAR DN' : 'GEAR UP'));
+    if (s.fuelFrac !== undefined && s.sight) tags.push(`FUEL ${Math.round(Math.max(0, s.fuelFrac) * 100)}%`);
+    if (s.airbrake) tags.push('SPD BRK');
     if (s.trim != null) tags.push(trimText(s));
     if (s.wing) {
       if (s.wing.brakeL > 0.02 || s.wing.brakeR > 0.02) tags.push(`BRK ${Math.round(s.wing.brakeL * 100)}/${Math.round(s.wing.brakeR * 100)}`);
       if (s.wing.bar > 0.02) tags.push(`BAR ${Math.round(s.wing.bar * 100)}%`);
     }
     if (s.brakeOn && s.onGround) tags.push('BRAKES');
-    if (hc.mach) tags.push(`M ${Math.max(0, s.mach || 0).toFixed(2)}`);
+    if (hc.mach && !s.sight) tags.push(`M ${Math.max(0, s.mach || 0).toFixed(2)}`);
     if ((s.ab || 0) > 0.5) tags.push('AB');
     if (s.autopilot) tags.push(hc.apLabel ? hc.apLabel.split(' ')[0] : 'AP');
     else if (s.assist) tags.push('ASSIST');
     if (s.timeScale > 1) tags.push(`TIME x${s.timeScale}`);
     ctx.font = `bold ${Math.round(fs * 0.9)}px ${mono}`;
     const str = tags.join('  ·  '), tw = ctx.measureText(str).width + fs * 1.4;
-    ctx.fillStyle = 'rgba(8,14,18,0.5)'; rr(ctx, fs * 0.8, h - fs * 2.6, tw, fs * 1.8, fs * 0.5); ctx.fill();
+    ctx.fillStyle = 'rgba(8,14,18,0.5)'; const top = !s.wing, by = top ? 42 : h - fs * 2.6;                       // under the top bar, clear of the dials (the paraglider: bottom left)
+    rr(ctx, top ? 12 : fs * 0.8, by, tw, fs * 1.8, fs * 0.5); ctx.fill();
     ctx.fillStyle = 'rgba(214,236,224,0.92)'; ctx.textAlign = 'left';
-    ctx.fillText(str, fs * 1.5, h - fs * 1.7);
+    ctx.fillText(str, (top ? 12 : fs * 0.8) + fs * 0.7, by + fs * 0.9);
     // warnings in the middle of the glass
     ctx.textAlign = 'center';
     const warn = warningText(s);

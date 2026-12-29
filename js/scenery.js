@@ -1,16 +1,21 @@
 // Scenery for the real-map Bermuda: sky, ocean (js/water.js: reef-platform seabed, rough south / calm north),
 // clouds, the actual TXKF airfield layout, ~21k real building footprints (pastel walls, white
-// roofs), woodland/garden trees, palms and landmarks. Everything is procedural from the baked
+// roofs), woodland/garden trees, Bermuda palmettos and cedars, landmarks. Everything is procedural from the baked
 // world (js/world.js); no place names anywhere.
 
 import { buildDockyard } from './dockyard.js';
+import { buildLandmarks, onLandmark } from './landmarks.js';
 import { buildSeabase } from './seabase.js';
 import { buildSeamarks } from './seamarks.js';
 import { buildMoored } from './moored.js';
 import { buildHouses } from './houses.js';
+import { buildGardens } from './gardens.js';
 import { buildTraffic } from './traffic.js';
+import { planParked } from './parked-plan.js';
 import { buildGroundCover } from './groundcover.js';
 import { buildSand } from './sand.js';
+import { buildShore } from './shore.js';
+import { buildNatives } from './natives.js';
 import * as THREE from 'three';
 import { RUNWAY, height, getWorld } from './terrain.js';
 import { buildRoads } from './roads.js';
@@ -26,7 +31,7 @@ export const FOG_DENSITY = 0.00008;
 const NOON_ELEVATION = 48 * Math.PI / 180;
 export const SUN_DIR = new THREE.Vector3(0, Math.sin(NOON_ELEVATION), Math.cos(NOON_ELEVATION));
 
-// Add ?lowq to the URL (http://localhost:8123/?lowq) for a light mode: far fewer trees/palms.
+// Add ?lowq to the URL (http://localhost:8123/?lowq) for a light mode: far fewer trees.
 // Handy on slow GPUs and for software-rendered test runs.
 const LOWQ = typeof location !== 'undefined' && /[?&]lowq\b/.test(location.search);
 export const QUALITY = {
@@ -364,26 +369,7 @@ export function buildAirport(scene, w) {
   dm.rotation.set(0, 0, 0);
   g.add(bars);
 
-  // control tower
-  if (ap.tower) {
-    const [tx, tz] = ap.tower, th = Math.max(height(tx, tz), y0);
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 3.0, 28, 12), new THREE.MeshStandardMaterial({ color: 0xe2e0d9, roughness: 0.8 }));
-    shaft.position.set(tx, th + 14, tz); g.add(shaft);
-    const cab = new THREE.Mesh(new THREE.CylinderGeometry(6, 4.6, 5, 12), new THREE.MeshStandardMaterial({ color: 0x2e6f9e, roughness: 0.2, metalness: 0.6 }));
-    cab.position.set(tx, th + 30.5, tz); g.add(cab);
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(6.4, 6.2, 0.9, 12), new THREE.MeshStandardMaterial({ color: 0xb9b6ae, roughness: 0.7 }));
-    top.position.set(tx, th + 33.4, tz); g.add(top);
-  }
-  // jet bridges
-  const jb = new THREE.MeshStandardMaterial({ color: 0xc9ccd0, roughness: 0.7 });
-  for (const j of ap.jetBridges) {
-    const p0 = j.pts[0], p1 = j.pts[j.pts.length - 1], l = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
-    if (l < 3) continue;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(l, 2.8, 3), jb);
-    m.position.set((p0[0] + p1[0]) / 2, y0 + 4.5, (p0[1] + p1[1]) / 2);
-    m.rotation.y = -Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
-    g.add(m);
-  }
+  // the terminals, the control tower, the boarding bridges and the hangar are Blender models: js/landmarks.js
   scene.add(g);
 }
 
@@ -483,6 +469,26 @@ TREE_CLASS[CLS.GRASS] = { p: 0.045, r0: 2.6, r1: 4.6, hm: 1.1, hue: [0.25, 0.34]
 TREE_CLASS[CLS.GOLF] = { p: 0.04, r0: 2.8, r1: 4.8, hm: 1.1, hue: [0.25, 0.34], sat: [0.40, 0.55], lit: [0.20, 0.30] };
 TREE_CLASS[CLS.ROCK] = { p: 0.03, r0: 1.5, r1: 2.6, hm: 0.9, hue: [0.22, 0.30], sat: [0.35, 0.5], lit: [0.22, 0.32] };
 
+// Bermuda cedars stand among the trees above, on top of them in number: chance per candidate spot
+const CEDAR_P = [];
+CEDAR_P[CLS.WOOD] = 0.08; CEDAR_P[CLS.WET] = 0.03; CEDAR_P[CLS.SCRUB] = 0.07; CEDAR_P[CLS.LAND] = 0.05; CEDAR_P[CLS.URBAN] = 0.03;
+CEDAR_P[CLS.FARM] = 0.012; CEDAR_P[CLS.GRASS] = 0.012; CEDAR_P[CLS.GOLF] = 0.015; CEDAR_P[CLS.ROCK] = 0.01;
+
+const PALM_BEACH_GAP = 30;               // m: garden palmettos stay at least this far from the sand
+/** true if there is beach within PALM_BEACH_GAP of (x, z) */
+function nearBeach(w, x, z) {
+  const L = w.L, R = PALM_BEACH_GAP, n = Math.ceil(R / L.res);
+  const i0 = Math.floor((x - L.xmin) / L.res), j0 = Math.floor((z - L.zmin) / L.res);
+  for (let j = Math.max(j0 - n, 0); j <= Math.min(j0 + n, L.h - 1); j++) {
+    for (let i = Math.max(i0 - n, 0); i <= Math.min(i0 + n, L.w - 1); i++) {
+      if (w.cls[j * L.w + i] !== CLS.BEACH) continue;
+      const dx = Math.max(Math.abs(L.xmin + (i + 0.5) * L.res - x) - L.res / 2, 0), dz = Math.max(Math.abs(L.zmin + (j + 0.5) * L.res - z) - L.res / 2, 0);
+      if (dx * dx + dz * dz < R * R) return true;
+    }
+  }
+  return false;
+}
+
 export function buildTrees(scene, w) {
   const occ = w.occ || w.buildOccupancy();
   const L = w.L, CH = 1000, cell = QUALITY.treeCell;
@@ -490,7 +496,7 @@ export function buildTrees(scene, w) {
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true });
   const chunks = [];
   const col = new THREE.Color(), dm = new THREE.Object3D();
-  const palmSpots = [];
+  const palmSpots = [], cedarSpots = [];
   let total = 0;
   const nx = Math.ceil(L.w * L.res / CH), nz = Math.ceil(L.h * L.res / CH);
   for (let cz = 0; cz < nz; cz++) {
@@ -501,6 +507,13 @@ export function buildTrees(scene, w) {
       for (let j = 0; j < n; j++) {
         for (let i = 0; i < n; i++) {
           const gi = cx * n + i, gj = cz * n + j;
+          const ch = hash2(gi, gj, 10);
+          if (ch < 0.08) {                                           // a cedar as well? (its own spot in the cell)
+            const x = x0 + (i + hash2(gi, gj, 11)) * cell, z = z0 + (j + hash2(gi, gj, 12)) * cell;
+            const pi = Math.floor((x - L.xmin) / L.res), pj = Math.floor((z - L.zmin) / L.res), k = pj * L.w + pi;
+            if (pi >= 1 && pj >= 1 && pi < L.w - 1 && pj < L.h - 1 && ch < (CEDAR_P[w.cls[k]] || 0)
+              && !occ[k] && w.road[k] <= 30 && !(w.noVeg && w.noVeg(x, z))) cedarSpots.push([x, z]);
+          }
           const x = x0 + (i + hash2(gi, gj, 1)) * cell, z = z0 + (j + hash2(gi, gj, 2)) * cell;
           const pi = Math.floor((x - L.xmin) / L.res), pj = Math.floor((z - L.zmin) / L.res);
           if (pi < 1 || pj < 1 || pi >= L.w - 1 || pj >= L.h - 1) continue;
@@ -508,12 +521,12 @@ export function buildTrees(scene, w) {
           if (c === CLS.SEA) continue;
           if (occ[k] || w.road[k] > 30) continue;
           if (w.noVeg && w.noVeg(x, z)) continue;                    // piers, breakwaters and the Dockyard quays stay clear
-          if (c === CLS.BEACH) { if (hash2(gi, gj, 3) < 0.10) palmSpots.push([x, z]); continue; }
+          if (c === CLS.BEACH) continue;                             // Bermuda's beaches have no palms or trees
           const tc = TREE_CLASS[c];
           if (!tc) continue;
           let p = tc.p;
-          if (c === CLS.LAND || c === CLS.URBAN) {            // gardens: a few palms among the cedars
-            if (hash2(gi, gj, 4) < 0.05) { palmSpots.push([x, z]); continue; }
+          if (c === CLS.LAND || c === CLS.URBAN) {            // gardens: a few palmettos among the trees
+            if (hash2(gi, gj, 4) < 0.05) { if (!nearBeach(w, x, z)) palmSpots.push([x, z]); continue; }
           }
           if (hash2(gi, gj, 5) > p) continue;
           const rr = hash2(gi, gj, 6);
@@ -543,94 +556,32 @@ export function buildTrees(scene, w) {
       total += items.length;
     }
   }
-  const palms = buildPalms(scene, palmSpots.slice(0, QUALITY.maxPalms));
   const range = () => QUALITY.treeRange;
+  const natives = buildNatives(scene, palmSpots.slice(0, QUALITY.maxPalms), cedarSpots, range);
   return {
-    total, palms: palmSpots.length,
+    total, palms: natives.palmettos, cedars: natives.cedars, palmSpots, cedarSpots,
     update(cam) {
       const r = range() + 710;
       for (const c of chunks) {
         const dx = c.cx - cam.x, dz = c.cz - cam.z;
         c.mesh.visible = dx * dx + dz * dz < r * r;
       }
+      natives.update(cam);
     },
   };
 }
 
-// ---------------------------------------------------------------- palms
-function palmTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 256;
-  const ctx = c.getContext('2d');
-  const rng = mulberry32(9);
-  for (let i = 0; i < 7; i++) {
-    ctx.save();
-    ctx.translate(128, 128);
-    ctx.rotate((i / 7) * Math.PI * 2 + rng() * 0.3);
-    const L = 105 + rng() * 30;
-    const grad = ctx.createLinearGradient(0, 0, L, 0);
-    grad.addColorStop(0, '#2e6b2f'); grad.addColorStop(1, '#57a04a');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(L * 0.5, -16, L, -4);
-    ctx.quadraticCurveTo(L * 0.55, 2, L * 0.3, 5);
-    ctx.lineTo(L * 0.3, 8);
-    ctx.quadraticCurveTo(L * 0.6, 10, L * 0.9, 6);
-    ctx.closePath(); ctx.fill();
-    ctx.restore();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
-function buildPalms(scene, spots) {
-  if (!spots.length) return null;
-  const trunkGeo = new THREE.CylinderGeometry(0.14, 0.24, 1, 6);
-  trunkGeo.translate(0, 0.5, 0);
-  const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: 0x7a5b3a, roughness: 1 }), spots.length);
-  const crownGeo = mergeGeometries([0, 1, 2].map((i) => {
-    const p = new THREE.PlaneGeometry(2.7, 2.7);
-    p.rotateX(-Math.PI / 2.4); p.rotateY((i / 3) * Math.PI * 2);
-    return p;
-  }));
-  const crowns = new THREE.InstancedMesh(crownGeo, new THREE.MeshStandardMaterial({
-    map: palmTexture(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1,
-  }), spots.length);
-  const dm = new THREE.Object3D();
-  spots.forEach(([x, z], i) => {
-    const gy = Math.max(height(x, z), 0.4);
-    const th = 4.2 + hash2(i, 1, 4) * 3.2, tilt = (hash2(i, 2, 4) - 0.5) * 0.24, yaw = hash2(i, 3, 4) * 6.28;
-    dm.position.set(x, gy - 0.1, z); dm.rotation.set(0, yaw, tilt); dm.scale.set(1, th, 1); dm.updateMatrix();
-    trunks.setMatrixAt(i, dm.matrix);
-    dm.position.set(x, gy - 0.1 + th * Math.cos(tilt), z); dm.rotation.set(0, yaw + hash2(i, 4, 4) * 3, tilt);
-    dm.scale.setScalar(0.9 + hash2(i, 5, 4) * 0.6); dm.updateMatrix();
-    crowns.setMatrixAt(i, dm.matrix);
-  });
-  trunks.computeBoundingSphere(); crowns.computeBoundingSphere();
-  scene.add(trunks, crowns);
-  return { trunks, crowns };
-}
-
-// ---------------------------------------------------------------- landmarks (lighthouses, masts, chimneys)
-export function buildLandmarks(scene, w) {
+// ---------------------------------------------------------------- masts, chimneys and towers (the lighthouses and other landmarks are in js/landmarks.js)
+export function buildMasts(scene, w) {
   const white = new THREE.MeshStandardMaterial({ color: 0xf2f0ea, roughness: 0.8 });
   const grey = new THREE.MeshStandardMaterial({ color: 0xa8acb2, roughness: 0.7 });
-  const red = new THREE.MeshStandardMaterial({ color: 0xc0392b, roughness: 0.7 });
   const g = new THREE.Group();
   for (const lm of w.meta.landmarks) {
+    if (lm.kind === 'lighthouse' || onLandmark(lm.x, lm.z)) continue;
     const gy = Math.max(height(lm.x, lm.z), 0.3);
-    if (lm.kind === 'lighthouse') {
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 3.2, lm.h, 12), white);
-      body.position.set(lm.x, gy + lm.h / 2, lm.z); g.add(body);
-      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.0, 3, 12), red);
-      lamp.position.set(lm.x, gy + lm.h + 1.5, lm.z); g.add(lamp);
-    } else {
-      const rad = lm.kind === 'chimney' ? 1.4 : lm.kind === 'water_tower' ? 3.0 : 0.5;
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.7, rad, lm.h, 8), lm.kind === 'mast' ? grey : white);
-      m.position.set(lm.x, gy + lm.h / 2, lm.z); g.add(m);
-    }
+    const rad = lm.kind === 'chimney' ? 1.4 : lm.kind === 'water_tower' ? 3.0 : 0.5;
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.7, rad, lm.h, 8), lm.kind === 'mast' ? grey : white);
+    m.position.set(lm.x, gy + lm.h / 2, lm.z); g.add(m);
   }
   scene.add(g);
 }
@@ -645,6 +596,13 @@ export function buildLights(scene) {
   return { hemi, sun };
 }
 
+/** plants stay 2.5 m away from these spots ([x, z] pairs) */
+function keepClear(w, spots) {
+  const cells = new Set(), key = (x, z) => Math.floor(x / 2.5) * 65536 + Math.floor(z / 2.5), before = w.noVeg;
+  for (const [x, z] of spots) for (const a of [-2.5, 0, 2.5]) for (const b of [-2.5, 0, 2.5]) cells.add(key(x + a, z + b));
+  w.noVeg = (x, z) => cells.has(key(x, z)) || !!(before && before(x, z));
+}
+
 export function buildScenery(scene) {
   const w = getWorld();
   scene.fog = new THREE.FogExp2(FOG_COLOR, FOG_DENSITY);
@@ -655,21 +613,25 @@ export function buildScenery(scene) {
   buildAirport(scene, w);
   const roads = buildRoads(scene, w);
   const oldHouses = typeof document !== 'undefined' && /[?&]oldhouses\b/.test(location.search);       // ?oldhouses: the plain box houses, for comparison
-  const houses = oldHouses ? null : buildHouses(scene, w, { height });                                      // stepped white roofs, windows, shutters (js/houses.js)
+  const houses = oldHouses ? null : buildHouses(scene, w, { height });                                      // Blender houses, shops and cottages (js/houses.js)
+  const gardens = houses && buildGardens(scene, w, { height, homes: houses.homes, uMpp: houses.uMpp });   // walls, moongates, hedges, water tanks (js/gardens.js)
   const bstats = oldHouses ? buildBuildings(scene, w) : houses.stats;
-  // cars, vans, buses and scooters on the main roads, driving on the left (js/traffic.js; ?notraffic switches them off)
-  const traffic = typeof document !== 'undefined' && /[?&]notraffic\b/.test(location.search) ? null : buildTraffic(scene, roads.net);
+  // cars, taxis, buses, scooters and more on the main roads and in Hamilton, driving on the left, and parked rows in town (js/traffic.js; ?notraffic switches them off)
+  const traffic = typeof document !== 'undefined' && /[?&]notraffic\b/.test(location.search) ? null : buildTraffic(scene, roads.net, { parked: planParked(w, roads.net, height, roads.lamps) });
+  if (traffic) keepClear(w, traffic.parkedAt);                    // no bush grows through a parked scooter
   const trees = buildTrees(scene, w);
-  buildLandmarks(scene, w);
+  buildMasts(scene, w);
+  const landmarks = buildLandmarks(scene, height);                // lighthouses, hotels, City Hall, forts, airport terminals and hangar, King's Wharf, cruise ships, museum (js/landmarks.js)
+  const shore = buildShore(scene, w);                             // the south shore's limestone cliffs, crags, boulders and boiler reefs (js/shore.js)
   const seabase = buildSeabase(scene, w);                         // Darrell's Island flying-boat base and its moored Clipper (js/seabase.js)
-  const dockyard = buildDockyard(scene, w, height);               // King's Wharf, the cruise ship, Keep, Casemates, silos, marina (js/dockyard.js)
+  const dockyard = buildDockyard(scene, w, height);               // South Basin quay, storage tanks, marina (js/dockyard.js)
   const marks = buildSeamarks(scene, w);
   const moored = typeof document !== 'undefined' && /[?&]nomoored\b/.test(location.search) ? { update() {}, count: 0 } : buildMoored(scene, w);                                                    // boats on the mooring buoys (js/moored.js)
   const cover = typeof document !== 'undefined' && !/[?&]nocover\b/.test(location.search) ? buildGroundCover(scene, w) : null;   // grass, flowers, shells, shrubs (js/groundcover.js)
   const sand = typeof document !== 'undefined' && !/[?&]nocover\b/.test(location.search) ? buildSand(scene, w) : null;     // wind-blown beach sand (js/sand.js)
   const lights = buildLights(scene);
   return {
-    sun: lights.sun, hemi: lights.hemi, ocean, clouds, trees, dockyard, seabase, roads, traffic, marks, moored, houses, cover, sand, stats: { buildings: bstats, trees: trees.total, palms: trees.palms, roads: roads.stats, sea: ocean.stats },
+    sun: lights.sun, hemi: lights.hemi, ocean, clouds, trees, dockyard, landmarks, shore, seabase, roads, traffic, marks, moored, houses, gardens, cover, sand, stats: { buildings: bstats, trees: trees.total, palms: trees.palms, cedars: trees.cedars, roads: roads.stats, sea: ocean.stats },
     setQuality(Q, msaa) { clouds.setQuality(Q.clouds, msaa); if (cover) cover.setQuality(Q); if (sand) sand.setQuality(Q); if (traffic) traffic.setQuality(Q); },
     update(t, dt, camPos, camera) {
       ocean.time = t;
@@ -680,13 +642,16 @@ export function buildScenery(scene) {
       roads.update(camPos);
       marks.update(t, camPos);
       moored.update(t, camPos);
+      landmarks.update(camPos, camera && typeof window !== 'undefined' ? 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(200, window.innerHeight * (window.devicePixelRatio || 1)) : 0.0008);
+      shore.update(t, camPos, camera && typeof window !== 'undefined' ? 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(200, window.innerHeight * (window.devicePixelRatio || 1)) : 0.0008);
       if (houses) {
         const px = camera && typeof window !== 'undefined' ? 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(200, window.innerHeight * (window.devicePixelRatio || 1)) : 0.0008;
         houses.update(t, camPos, px);
+        gardens.update(camPos, px);
       }
       if (traffic) {
         const px = camera && typeof window !== 'undefined' ? 2 * Math.tan(camera.fov * Math.PI / 360) / Math.max(200, window.innerHeight * (window.devicePixelRatio || 1)) : 0.0008;
-        traffic.update(dt, camPos, px);
+        traffic.update(dt, camPos, px, camera);
       }
       if (cover) cover.update(t, dt, camPos, camera);
       if (sand) sand.update(t, dt, camPos);

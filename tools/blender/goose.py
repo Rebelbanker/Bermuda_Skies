@@ -4,6 +4,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from kit import *
 from hull import *
 from parts import engine
+from shapes import *
 
 reset()
 cream = mat('cream', 0xf3ecd9, 0.05, 0.5)
@@ -19,6 +20,10 @@ black = mat('black', 0x15181d, 0.0, 0.8)
 tyre = mat('tyre', 0x1b1d20, 0.0, 0.9)
 blade = mat('blade', 0x3a3f47, 0.5, 0.45)
 yellow = mat('yellow', 0xf2c32b, 0.05, 0.5)
+line = mat('line', 0x9a9484, 0.0, 0.8)
+glint = mat('glint', 0x8fc4ea, kind='glass')
+navy = mat('navy', 0x1c3358, 0.0, 0.6)
+lamp = mat('lamp', 0xfff3c0, kind='glass')
 
 root = node('model')
 shell = node('shell', parent=root)
@@ -39,10 +44,10 @@ H = Hull(
 # teal planing bottom and sides below the cheat line, cream above
 H.build(stations(-6.35, 5.55, 0.11, extra=[-0.42, -0.4]), [cream, teal], shell)
 for sd in (-1, 1):
-    top = Curve([(-6.2, 1.22), (-5, 1.24), (-2, 1.2), (1, 1.28), (3, 1.62), (5.4, 2.14)])
+    top = Curve([(-6.345, 1.12), (-6.2, 1.2), (-5, 1.24), (-2, 1.2), (1, 1.28), (3, 1.62), (5.4, 2.14)])
     lo = lambda z: max(H.chine(z) - 0.01, H.keel(z))
-    H.stripe(sd, -6.22, 5.45, lo, lambda z: max(lo(z) + 0.01, top(z) - 0.17), teal, shell, f'lower{sd}', off=0.012)
-    H.stripe(sd, -6.2, 5.45, lambda z: max(lo(z), top(z) - 0.17), lambda z: max(lo(z) + 0.02, top(z)), red, shell, f'cheat{sd}', off=0.022)
+    H.stripe(sd, -6.345, 5.45, lo, lambda z: max(lo(z) + 0.01, top(z) - 0.17), teal, shell, f'lower{sd}', off=0.012)
+    H.stripe(sd, -6.34, 5.45, lambda z: max(lo(z), top(z) - 0.17), lambda z: max(lo(z) + 0.02, top(z)), red, shell, f'cheat{sd}', off=0.022)
     H.stripe(sd, -6.0, 5.3, lambda z: top(z) + 0.05, lambda z: top(z) + 0.09, red, shell, f'pin{sd}', off=0.018)
 # wrap-round stepped windscreen
 def pane(x0, x1, za, zb, name, grow=0.0):
@@ -59,15 +64,22 @@ for k, (x0, x1) in enumerate([(-0.56, -0.31), (-0.27, -0.02), (0.02, 0.27), (0.3
 for sd in (-1, 1):
     for k, z in enumerate([-4.36, -3.86, -3.36]):                       # flight-deck side windows
         H.window(sd, z, 2.27, 0.4, 0.3, 0.07, glass, shell, f'side{sd}{k}', frame=dark)
+        H.glint(sd, z, 2.27, 0.4, 0.3, glint, shell, f'gside{sd}{k}')
     for k, z in enumerate([-2.3, -1.4, -0.5, 0.55, 1.45]):              # cabin windows
         H.window(sd, z, 1.68, 0.4, 0.34, 0.12, glass, shell, f'cab{sd}{k}', frame=frame)
+        H.glint(sd, z, 1.68, 0.4, 0.34, glint, shell, f'gcab{sd}{k}')
     H.window(sd, -5.3, 1.45, 0.2, 0.2, 0.1, glass, shell, f'bowport{sd}', frame=frame)
     H.window(sd, 2.35, 1.5, 0.52, 0.66, 0.14, cream, shell, f'door{sd}', frame=frame)
     H.window(sd, -2.05, 0.84, 0.95, 0.74, 0.34, black, shell, f'well{sd}')          # main-wheel well
-    text_mesh('VP-BGS', 0.3, lambda a, b, s=sd: H.side(s, 3.6 - s * a, 1.74 + b, 0.03), f'reg{sd}', black, shell)
+    text_mesh('VP-BGS', 0.3, lambda a, b, s=sd: H.side(s, 3.6 - s * a, 1.74 + b, 0.03), f'reg{sd}', black, shell, flags=PAINT)
+    pipe(f'chine{sd}', [H.side(sd, z, H.chine(z) + 0.01, 0.0) for z in (-6.1, -5.6, -4.7, -3.4, -1.2, -0.45)], 0.022, silver, shell, n=6, sub=4)   # spray rail
+    rbox(f'handle{sd}', H.side(sd, 2.55, 1.5, 0.045), (0.02, 0.03, 0.12), 0.008, dark, shell, flags=FLAT)
+    tube(H.side(sd, -6.05, 1.32, -0.02), H.side(sd, -6.05, 1.32, 0.05), 0.02, name=f'cleat{sd}', m=dark, parent=shell, flags=FLAT)
+for k, z in enumerate((-5.5, -3.05, -0.95, 1.95, 3.2, 4.4)):
+    H.joint(z, line, shell, f'hjoint{k}', w=0.014)
 # bow mooring hatch
 V = [(0.2 * math.cos(t), H.y_top(-5.75 + 0.2 * math.sin(t), 0.2 * math.cos(t)) + 0.022, -5.75 + 0.2 * math.sin(t)) for t in [k * math.pi / 10 for k in range(20)]]
-mesh('hatch', V + [(0, H.y_top(-5.75, 0) + 0.022, -5.75)], [(k, 20, (k + 1) % 20) for k in range(20)], frame, shell, flags=('noToon',))
+mesh('hatch', V + [(0, H.y_top(-5.75, 0) + 0.022, -5.75)], [(k, 20, (k + 1) % 20) for k in range(20)], frame, shell, flags=PAINT)
 
 # ------------------------------------------------------------------------------------------------ wing
 WY, TAN3, UH = 2.62, math.tan(math.radians(3)), 0.72
@@ -91,6 +103,20 @@ em = dict(cowl=silver, ring=red, dark=dark, metal=metal, blade=blade, tip=yellow
 for i, x in enumerate([-2.55, 2.55]):
     s = sec(x)
     engine(i, x, s['y'] + 0.02, s['zle'] - 1.3, 0.57, 2.1, body, 1.32, em)
+
+def skin(x, u, off=0.01, low=False):
+    s = sec(x); n = naca(u, s['t']) * s['c']
+    return (x, s['y'] + (-(0.8 * n + off) if low else n + off), s['zle'] + u * s['c'])
+for sd, S in ((-1, 'L'), (1, 'R')):
+    # rubber de-icing boot, ribs under the fabric, wing walk, filler cap and landing light
+    for low in (0, 1):
+        sheet(f'boot{S}{low}', lambda x, u: skin(sd * x, u * u, 0.007, low), 3.3, 7.0, 0.0, 0.22, dark, body, nu=16, nv=5, out=(0, -1 if low else 1, 0))
+    for k, x in enumerate((1.5, 3.55, 4.18, 4.9, 5.6, 6.3, 6.9)):
+        sheet(f'rib{S}{k}', lambda u, d: skin(sd * (x + d), u, 0.008), 0.06, UH - 0.01, -0.008, 0.008, line, body, nu=12, nv=1)
+    sheet(f'walk{S}', lambda x, u: skin(sd * x, u, 0.009), 0.98, 1.4, 0.16, 0.66, dark, body, nu=3, nv=10)
+    sheet(f'cap{S}', lambda a, r: skin(sd * 3.8 + r * math.cos(a), 0.4 + r * math.sin(a) / 2.4, 0.011), 0, 2 * math.pi, 0, 0.08, red, body, nu=16, nv=1)
+    s4 = sec(4.6)
+    ball(f'light{S}', (sd * 4.6, s4['y'], s4['zle'] + 0.03), (0.13, 0.07, 0.05), lamp, body, n=12, flags=FLAT)
 
 # ------------------------------------------------------------------------------------------------ wing-tip floats
 def under(x, u):
@@ -140,6 +166,17 @@ piv = node('rudder', (0, 2.0, hz), body)
 foil(secs, u0=0.608, u1=1, nu=5, name='rudder_skin', m=red, parent=piv, vertical=(0, 2.0))
 tube((0, 2.68, -2.6), (0, 3.45, -2.4), 0.028, 0.012, name='mast', m=dark, parent=body)
 tube((0, 3.42, -2.4), (0, 4.5, 5.6), 0.008, name='aerial', m=dark, parent=body, flags=('noOutline',))
+
+def finpt(sd, y, z, off=0.01):
+    s = fs(y - 2.0); u = min(1, max(0, (z - s['zle']) / s['c']))
+    return (sd * (naca(u, s['t']) * s['c'] + off), y, z)
+for sd in (-1, 1):                                          # the longtail badge on the fin
+    sheet(f'badge{sd}', lambda a, r: finpt(sd, 3.72 + r * math.sin(a), 4.95 + r * math.cos(a)), 0, 2 * math.pi, 0.01, 0.3, navy, body, nu=28, nv=3, out=(sd, 0, 0))
+    bird = [(0, 0.2), (0.035, 0.12), (0.21, 0.08), (0.11, 0.035), (0.035, 0.0), (0.014, -0.23), (-0.014, -0.23), (-0.035, 0.0), (-0.11, 0.035), (-0.21, 0.08), (-0.035, 0.12)]
+    V = [finpt(sd, 3.72 + 0.8 * p + 0.6 * q, 4.95 - 0.8 * q + 0.6 * p, 0.018) for p, q in bird]
+    mesh(f'bird{sd}', V, [tuple(range(11)) if sd > 0 else tuple(reversed(range(11)))], cream, body, fix=False, flags=PAINT)
+ball('df_loop', (0, 2.92, -1.75), (0.09, 0.1, 0.22), dark, body, n=14)
+tube((0, 2.62, -1.75), (0, 2.85, -1.75), 0.04, name='df_post', m=silver, parent=body)
 
 # ------------------------------------------------------------------------------------------------ landing gear
 def wheel(name, c, rt, rr, parent):

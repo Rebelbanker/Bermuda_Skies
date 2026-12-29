@@ -1,5 +1,5 @@
-// Procedural cartoon POWERED PARAGLIDER: an arched, striped ram-air canopy, suspension lines,
-// and a pilot in a harness with a caged pusher motor on his back.
+// Cartoon POWERED PARAGLIDER: a ram-air wing, its lines, and a pilot in a harness with a caged pusher motor on his back.
+// Everything solid is modelled in Blender (tools/blender/paraglider.py -> js/models/paraglider.js); this file moves it.
 //
 // The flight model (js/flightModel.js, airframe PPG in js/airframes.js) flies the canopy and the
 // pilot as two bodies joined by the lines, so this visual just puts them where the physics has them:
@@ -15,6 +15,8 @@ import { displayReferred } from './post.js';
 import { varioBrick } from './gauges.js';
 import { PPG_R, PPG_ARC, PPG_CHORD, PPG_TIP_CHORD } from './airframes.js';
 import { qRotateInv } from './math3d.js';
+import { buildModel } from './meshkit.js';
+import PARAGLIDER_MODEL from './models/paraglider.js';
 
 function mat(color, metalness = 0.1, roughness = 0.6, extra = {}) {
   return new THREE.MeshStandardMaterial({ color, metalness, roughness, ...extra });
@@ -23,7 +25,7 @@ function mat(color, metalness = 0.1, roughness = 0.6, extra = {}) {
 const UP = new THREE.Vector3(0, 1, 0);
 const _d = new THREE.Vector3();
 
-// unit-height cylinder; stretch it between two points every frame with setBar()
+// unit-height cylinder; stretch it between two points with setBar()
 function makeBar(r, material, seg = 5) {
   return new THREE.Mesh(new THREE.CylinderGeometry(r, r, 1, seg), material);
 }
@@ -35,100 +37,96 @@ function setBar(m, a, b) {
   m.quaternion.setFromUnitVectors(UP, _d.multiplyScalar(1 / Math.max(L, 1e-6)));
 }
 
-// ---- canopy geometry --------------------------------------------------------------------------
-// The same arc, chords and sweep as the physics canopy (airframes.js): span stations on a circular
-// arc of radius PPG_R (tips hang down), elliptic-ish chord taper, an airfoil section with a thick
-// nose, cells coloured in alternating stripes.
+// ---- wing ---------------------------------------------------------------------------------------
+// The same arc, chords and sweep as the physics canopy (airframes.js), with the tips rounded off. These three
+// functions must match chord(), lead() and thick() in tools/blender/paraglider.py.
 export const CANOPY = { R: PPG_R, arc: PPG_ARC, chord: PPG_CHORD, tipChord: PPG_TIP_CHORD };
-const chordAt = (f) => CANOPY.tipChord + (CANOPY.chord - CANOPY.tipChord) * Math.sqrt(Math.max(0, 1 - f * f));
-const leAt = (c, f) => -0.32 * c + 0.12 * f * f;
+const fullChord = (f) => CANOPY.tipChord + (CANOPY.chord - CANOPY.tipChord) * Math.sqrt(Math.max(0, 1 - f * f));
+const chordAt = (f) => {
+  const k = Math.max(0, (Math.min(1, Math.abs(f)) - 0.9) / 0.1);
+  return fullChord(f) * (0.5 + 0.5 * Math.sqrt(Math.max(0, 1 - k * k)));
+};
+const leAt = (f) => -0.32 * fullChord(f) + 0.12 * f * f + (fullChord(f) - chordAt(f)) * 0.55;
+const thickAt = (u) => Math.max(0, 0.17 * (1.3 * Math.sqrt(u) - 0.3 * u - 0.95 * u * u));
 
-function buildCanopy() {
-  // 22 cells, each its own strip of 3 spans, so the cell colours change at crisp ribs (the rows at a rib are doubled)
-  // and every cell puffs out a little between its ribs, like inflated ram-air cloth.
-  const CELLS = 22, SUB = 3;
-  const NC = 14;                         // chord stations per surface
-  const phiMax = CANOPY.arc;
-  const R = CANOPY.R;
-  const meta = [];                        // per vertex: span station f, chord fraction, arc normal
-  const colA = new THREE.Color(0xff5a5f), colB = new THREE.Color(0xfff6e8), colTip = new THREE.Color(0x2ec4b6);
-  const colMouth = new THREE.Color(0x2a2f3a), colRib = new THREE.Color(0xd9d4c8);
-  const under = (c) => c.clone().lerp(new THREE.Color(0xffffff), 0.25);
-  const pos = [], col = [], idx = [];
-  const thick = (u) => 0.16 * (1.3 * Math.sqrt(u) - 0.3 * u - 1.0 * u * u * 0.95) ;  // fraction of chord
-  // vertices: for each span row: upper surface u=0..1 (NC+1), then lower surface u=1..0
-  const rowLen = 2 * (NC + 1);
-  for (let cell = 0; cell < CELLS; cell++) {
-    const tip = cell <= 1 || cell >= CELLS - 2;
-    const top = tip ? colTip : (cell % 2 ? colA : colB);
-    for (let j = 0; j <= SUB; j++) {
-      const f = ((cell + j / SUB) / CELLS) * 2 - 1;     // -1 (left tip) .. +1 (right tip)
-      const phi = f * phiMax;
-      const px = R * Math.sin(phi), py = R * Math.cos(phi) - R;
-      const nx = Math.sin(phi), ny = Math.cos(phi);       // "up" normal of the arc
-      const c = chordAt(f);
-      const zLE = leAt(c, f);                            // slight sweep at the tips
-      const puff = Math.sin(Math.PI * j / SUB);          // 0 at the ribs, 1 mid-cell
-      for (let sd = 0; sd < 2; sd++) {
-        for (let k = 0; k <= NC; k++) {
-          const u = sd === 0 ? k / NC : 1 - k / NC;
-          const uu = u * u;                               // cluster points toward the nose
-          const t = Math.max(0, thick(uu)) * c;
-          const bulge = puff * 0.045 * c * Math.sin(Math.PI * Math.min(1, uu * 1.15)) * (sd === 0 ? 1 : 0.6);
-          const yl = sd === 0 ? t * 0.75 + 0.03 * c * Math.sin(Math.PI * uu) + bulge : -t * 0.25 + (sd ? bulge * 0.0 : 0);
-          const z = zLE + uu * c;
-          pos.push(px + nx * yl, py + ny * yl, z);
-          meta.push({ f, u: uu, nx, ny, yl, c });
-          let cc = sd === 0 ? top : under(top);
-          if (sd === 1 && uu < 0.035 && !tip) cc = colMouth;          // the air intakes on the underside of the nose
-          if ((j === 0 || j === SUB) && sd === 0 && uu > 0.05) cc = cc.clone().lerp(colRib, 0.12);   // faint rib seam
-          col.push(cc.r, cc.g, cc.b);
-        }
-      }
+// banded shading like the rest of the aircraft (js/look.js), kept here because the cloth also glows with the light behind it
+function clothMaterial() {
+  const ramp = new THREE.DataTexture(new Uint8Array([140, 215, 255]), 3, 1, THREE.RedFormat);
+  ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
+  ramp.needsUpdate = true;
+  const m = new THREE.MeshToonMaterial({ vertexColors: true, side: THREE.DoubleSide, gradientMap: ramp });
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vColor.rgb * 0.40;');
+  };
+  return m;
+}
+
+// The Blender wing comes as one piece per colour: join them into one mesh with vertex colours, and work out where on the
+// wing each vertex sits (span station f, chord fraction u, the arc's up direction) so the cloth can be bent.
+function buildCanopy(node) {
+  const pos = [], nor = [], col = [], idx = [], meta = [];
+  node.traverse((o) => {
+    if (!o.isMesh) return;
+    const p = o.geometry.getAttribute('position'), n = o.geometry.getAttribute('normal'), ix = o.geometry.index, c = o.material.color;
+    const base = pos.length / 3;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      pos.push(x, y, z); nor.push(n.getX(i), n.getY(i), n.getZ(i)); col.push(c.r, c.g, c.b);
+      const phi = Math.atan2(x, y + CANOPY.R), f = Math.max(-1, Math.min(1, phi / CANOPY.arc));
+      meta.push({ f, u: Math.max(0, Math.min(1, (z - leAt(f)) / chordAt(f))), nx: Math.sin(phi), ny: Math.cos(phi) });
     }
+    for (let i = 0; i < ix.count; i++) idx.push(base + ix.getX(i));
+    o.geometry.dispose(); o.material.dispose();
+  });
+  // vertices doubled at a colour break share their normal, so only the ribs show as creases
+  // (the outline's copy of the wing is smooth all over, or it would split open along the ribs)
+  const weld = new Map(), all = new Map(), groups = [];
+  for (let i = 0; i < pos.length / 3; i++) {
+    const at = `${pos[i * 3].toFixed(3)},${pos[i * 3 + 1].toFixed(3)},${pos[i * 3 + 2].toFixed(3)}`;
+    const key = `${at},${Math.round(nor[i * 3] * 6)},${Math.round(nor[i * 3 + 1] * 6)},${Math.round(nor[i * 3 + 2] * 6)}`;
+    if (!weld.has(key)) weld.set(key, []);
+    weld.get(key).push(i);
+    if (!all.has(at)) all.set(at, []);
+    all.get(at).push(i);
   }
-  const rowsPerCell = SUB + 1;
-  for (let cell = 0; cell < CELLS; cell++) {
-    for (let j = 0; j < SUB; j++) {
-      const r0 = cell * rowsPerCell + j;
-      for (let k = 0; k < rowLen - 1; k++) {
-        const a = r0 * rowLen + k, b = a + 1, c2 = a + rowLen, d = c2 + 1;
-        idx.push(a, c2, b, b, c2, d);
-      }
-    }
-  }
+  for (const g of weld.values()) if (g.length > 1) groups.push(g);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx);
-  g.computeVertexNormals();
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.75, metalness: 0.0, side: THREE.DoubleSide,
-  });
-  // ripstop nylon glows with the sunlight coming through it: add some of the cell colour as
-  // emission so the canopy reads in its colours from below / behind too (cartoon-friendly)
-  material.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace(
-      '#include <emissivemap_fragment>',
-      '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vColor.rgb * 0.42;'
-    );
-  };
-  const m = new THREE.Mesh(g, material);
-  // attachment points on the lower surface (for the lines): fractions along span and chord
-  const attach = [];
-  for (const f of [-0.95, -0.7, -0.45, -0.18, 0.18, 0.45, 0.7, 0.95]) {
-    const phi = f * phiMax;
-    const c = chordAt(f);
-    const zLE = leAt(c, f);
-    for (const u of [0.18, 0.62]) {
-      attach.push({
-        side: Math.sign(f), f, u,
-        base: new THREE.Vector3(R * Math.sin(phi), R * Math.cos(phi) - R, zLE + u * c),
-        p: new THREE.Vector3(),
-      });
-    }
+  const mesh = new THREE.Mesh(g, clothMaterial());
+  const hull = new THREE.BufferGeometry();
+  hull.setAttribute('position', g.getAttribute('position'));
+  hull.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  hull.setIndex(g.index);
+  mesh.userData.hullGeometry = hull;
+  const spots = [...all.values()];
+  mesh.frustumCulled = false;                 // the cloth moves away from its rest-pose bounds
+  function refreshNormals() {
+    g.computeVertexNormals();
+    const a = g.getAttribute('normal').array, h = hull.getAttribute('normal');
+    average(spots, a, h.array);
+    h.needsUpdate = true;
+    average(groups, a, a);
   }
-  return { mesh: m, attach, meta, base: Float32Array.from(pos) };
+  return { mesh, meta, base: Float32Array.from(pos), refreshNormals };
+}
+
+function average(groups, from, to) {
+  for (const grp of groups) {
+    let x = 0, y = 0, z = 0;
+    for (const i of grp) { x += from[i * 3]; y += from[i * 3 + 1]; z += from[i * 3 + 2]; }
+    const L = Math.hypot(x, y, z) || 1;
+    for (const i of grp) { to[i * 3] = x / L; to[i * 3 + 1] = y / L; to[i * 3 + 2] = z / L; }
+  }
+}
+
+// a point of the wing where a line is tied on
+function tie(f, u) {
+  const phi = f * CANOPY.arc, nx = Math.sin(phi), ny = Math.cos(phi), c = chordAt(f), yl = -thickAt(u) * c * 0.25;
+  return { f, u, nx, ny, base: new THREE.Vector3(CANOPY.R * nx + nx * yl, CANOPY.R * ny - CANOPY.R + ny * yl, leAt(f) + u * c), p: new THREE.Vector3() };
 }
 
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -163,20 +161,44 @@ function deform(out, x, y, z, m, w, t) {
   return out.set(x, y, z);
 }
 
+// ---- poses ----------------------------------------------------------------------------------------
+const ARM = 0.33, FORE = 0.29, GRIP = 0.03, THIGH = 0.43, SHIN = 0.43;       // bone lengths, as in tools/blender/paraglider.py
+const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _m = new THREE.Matrix4();
+const _k = new THREE.Vector3(), _u = new THREE.Vector3(), _w = new THREE.Vector3();
 
+// point a limb (modelled hanging down, -y, with its front towards -z) from a to b, its front turned towards `front`
+function aim(node, a, b, front) {
+  _y.subVectors(a, b).normalize();
+  _z.copy(front).addScaledVector(_y, -front.dot(_y)).negate().normalize();
+  _x.crossVectors(_y, _z);
+  node.position.copy(a);
+  node.quaternion.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
+}
+// two-bone reach from a towards b: writes the middle joint into `mid`, bent towards `bend`; b is pulled in if out of reach
+function reach(a, b, l1, l2, bend, mid) {
+  _u.subVectors(b, a);
+  let d = _u.length();
+  _u.multiplyScalar(1 / Math.max(d, 1e-5));
+  const dMax = (l1 + l2) * 0.998;
+  if (d > dMax) { d = dMax; b.copy(a).addScaledVector(_u, d); }
+  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+  _w.copy(bend).addScaledVector(_u, -bend.dot(_u)).normalize();
+  return mid.copy(a).addScaledVector(_u, along).addScaledVector(_w, Math.sqrt(Math.max(0, l1 * l1 - along * along)));
+}
 
 export function createParaglider() {
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
-  const gearGroup = new THREE.Group();       // (none — feet)
+  const gearGroup = new THREE.Group();       // (none: feet)
   const cockpitGroup = new THREE.Group();
   cockpitGroup.visible = false;
   root.add(bodyGroup, gearGroup, cockpitGroup);
+  const { nodes: N } = buildModel(PARAGLIDER_MODEL);
 
   // ---- canopy (placed every frame from the canopy body's pose; starts overhead) ----
   const canopyGroup = new THREE.Group();
   canopyGroup.position.set(0, 7.0, -0.14);
-  const { mesh: canopy, attach, meta, base } = buildCanopy();
+  const { mesh: canopy, meta, base, refreshNormals } = buildCanopy(N.canopy);
   canopyGroup.add(canopy);
   bodyGroup.add(canopyGroup);
   const posAttr = canopy.geometry.getAttribute('position');
@@ -189,66 +211,9 @@ export function createParaglider() {
   const P = new THREE.Group();              // pilot in harness coordinates (relative to the pivot)
   P.position.set(0, -0.85, 0);
   swing.add(P);
-
-  const suit = mat(0x2d4a7a, 0.05, 0.8);
-  const skin = mat(0xe8b48c, 0, 0.8);
-  const helmetMat = mat(0xffd23f, 0.2, 0.35);
-  const harnessMat = mat(0x1f2328, 0.1, 0.7);
+  P.add(N.pilot);
+  const headGroup = N.head, prop = N.prop;
   const frameMat = mat(0xc9ced6, 0.8, 0.3);
-  const engineMat = mat(0x3a3f47, 0.5, 0.5);
-
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 0.5), harnessMat);
-  seat.position.set(0, 0.0, 0.05);
-  P.add(seat);
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.6, 0.1), harnessMat);
-  back.position.set(0, 0.3, 0.3);
-  back.rotation.x = -0.18;
-  P.add(back);
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.38, 4, 10), suit);
-  torso.position.set(0, 0.38, 0.13);
-  torso.rotation.x = -0.15;
-  P.add(torso);
-  const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.84, 0.05);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), skin);
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), helmetMat);
-  helmet.position.y = 0.02;
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.04), mat(0x111111, 0.3, 0.2));
-  visor.position.set(0, 0.0, -0.12);
-  headGroup.add(head, helmet, visor);
-  P.add(headGroup);
-
-  // harness details: reserve-parachute container on the chest, shoulder straps and a leg-loop band
-  const reserve = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.17, 0.08), mat(0xff8a1f, 0.05, 0.7));
-  reserve.position.set(0, 0.43, -0.07);
-  reserve.rotation.x = 0.12;
-  P.add(reserve);
-  for (const sx of [-1, 1]) {
-    const strap = makeBar(0.02, harnessMat, 5);
-    setBar(strap, new THREE.Vector3(sx * 0.17, 0.74, 0.0), new THREE.Vector3(sx * 0.2, 0.08, 0.1));
-    P.add(strap);
-    const biner = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.01, 5, 10), frameMat);
-    biner.position.set(sx * 0.24, 0.72, 0.05);
-    biner.rotation.y = Math.PI / 2;
-    P.add(biner);
-  }
-  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.025, 0.02), harnessMat);
-  chest.position.set(0, 0.56, -0.08);
-  P.add(chest);
-
-  // arms up to the brake toggles
-  const armL = makeBar(0.045, suit, 6), armR = makeBar(0.045, suit, 6);          // upper arms (shoulder to elbow)
-  const foreL = makeBar(0.026, suit, 6), foreR = makeBar(0.026, suit, 6);          // forearms (elbow to fist)
-  P.add(armL, armR, foreL, foreR);
-  const gloveMat = mat(0x24282e, 0.05, 0.8), toggleMat = mat(0xff5a2a, 0.1, 0.5), cordMat = new THREE.MeshBasicMaterial({ color: 0x2c3036 });
-  const fists = [], toggles = [], cords = [];
-  for (let i = 0; i < 2; i++) {
-    const fist = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), gloveMat);
-    const tog = makeBar(0.013, toggleMat, 6);                                     // the brake toggle hanging from the fist
-    const cord = makeBar(0.006, cordMat, 3);                                      // the brake line up to the riser
-    P.add(fist, tog, cord);
-    fists.push(fist); toggles.push(tog); cords.push(cord);
-  }
 
   // chest vario / GPS on a short stalk off the reserve container: ALT, SPEED, VS (js/gauges.js)
   const varioCanvas = document.createElement('canvas');
@@ -268,116 +233,63 @@ export function createParaglider() {
   setBar(stalk, new THREE.Vector3(0, 0.47, -0.1), new THREE.Vector3(0, 0.7, -0.49));
   P.add(stalk);
   let varioSince = 1, inCockpit = false;
-  // legs: thigh + shin per side (posed each frame: seated in flight, standing / running on the ground)
-  const legs = [];
-  for (const s of [-1, 1]) {
-    const thigh = makeBar(0.075, suit, 6), shin = makeBar(0.065, suit, 6);
-    const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.14, 4, 8), mat(0x3b2f2a, 0.1, 0.8));
-    boot.rotation.x = Math.PI / 2;
-    P.add(thigh, shin, boot);
-    legs.push({ s, thigh, shin, boot });
-  }
-
-  // paramotor: a two-ring guard (front and rear rings joined by spars), net spokes, a two-stroke engine with its
-  // cylinder head and exhaust can, a fuel tank and a tapered wooden prop between engine and rear guard
-  const ringMat = frameMat;
-  const rearRing = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.024, 6, 40), ringMat);
-  rearRing.position.set(0, 0.55, 0.74);
-  const frontRing = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.02, 6, 40), ringMat);
-  frontRing.position.set(0, 0.55, 0.5);
-  P.add(rearRing, frontRing);
-  const hub = new THREE.Vector3(0, 0.55, 0.74);
-  for (let i = 0; i < 6; i++) {
-    const a = i / 6 * Math.PI * 2 + 0.26;
-    const spoke = makeBar(0.011, frameMat, 4);
-    setBar(spoke, new THREE.Vector3(Math.cos(a) * 0.68, 0.55 + Math.sin(a) * 0.68, 0.74), hub);
-    P.add(spoke);
-    if (i % 2 === 0) {
-      const spar = makeBar(0.016, frameMat, 4);
-      setBar(spar, new THREE.Vector3(Math.cos(a) * 0.67, 0.55 + Math.sin(a) * 0.67, 0.5), new THREE.Vector3(Math.cos(a) * 0.68, 0.55 + Math.sin(a) * 0.68, 0.74));
-      P.add(spar);
-    }
-  }
-  for (const sx of [-1, 1]) {            // frame legs from the ring down to the harness back plate
-    const leg = makeBar(0.02, frameMat, 5);
-    setBar(leg, new THREE.Vector3(sx * 0.3, 0.2, 0.46), new THREE.Vector3(sx * 0.2, 0.08, 0.28));
-    P.add(leg);
-  }
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.62, 0.04), mat(0x2b3037, 0.3, 0.6));
-  plate.position.set(0, 0.42, 0.34);
-  P.add(plate);
-  const crank = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.2, 14), engineMat);
-  crank.rotation.x = Math.PI / 2;
-  crank.position.set(0, 0.42, 0.45);
-  P.add(crank);
-  const cylHead = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.2, 0.17), mat(0x4a5058, 0.5, 0.45));
-  cylHead.position.set(0, 0.58, 0.45);
-  const finsMat = mat(0x6a7078, 0.5, 0.4);
-  const fins = [];
-  for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.014, 0.2), finsMat); f.position.set(0, 0.52 + i * 0.045, 0.45); fins.push(f); }
-  P.add(cylHead, ...fins);
-  const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.045, 0.34, 10), mat(0x8b8f96, 0.7, 0.35));
-  exhaust.rotation.z = Math.PI / 2;
-  exhaust.position.set(0.32, 0.4, 0.5);
-  P.add(exhaust);
-  const pipe = makeBar(0.025, engineMat, 5);
-  setBar(pipe, new THREE.Vector3(0.08, 0.5, 0.45), new THREE.Vector3(0.16, 0.42, 0.5));
-  P.add(pipe);
-  const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.2, 4, 8), mat(0xff8a1f, 0.1, 0.5));
-  tank.rotation.z = Math.PI / 2;
-  tank.position.set(0, 0.06, 0.38);
-  P.add(tank);
-  const prop = new THREE.Group();
-  prop.position.set(0, 0.55, 0.6);
-  const bladeShape = new THREE.Shape();
-  bladeShape.moveTo(-0.045, 0.06); bladeShape.lineTo(0.045, 0.06);
-  bladeShape.quadraticCurveTo(0.06, 0.3, 0.038, 0.6);
-  bladeShape.quadraticCurveTo(0, 0.63, -0.038, 0.6);
-  bladeShape.quadraticCurveTo(-0.055, 0.3, -0.045, 0.06);
-  const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, { depth: 0.018, bevelEnabled: false, curveSegments: 5 });
-  bladeGeo.translate(0, 0, -0.009);
-  const bladeMat = mat(0x8a5c34, 0.1, 0.5);
-  for (const k of [0, 1]) {
-    const holder = new THREE.Group();
-    holder.rotation.z = k * Math.PI;
-    const blade = new THREE.Mesh(bladeGeo, bladeMat);
-    blade.rotation.y = 0.32;
-    holder.add(blade);
-    prop.add(holder);
-  }
-  const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 10), engineMat);
-  hubCap.rotation.x = Math.PI / 2;
-  prop.add(hubCap);
-  P.add(prop);
   const discMat = new THREE.MeshBasicMaterial({ color: 0xdedede, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.63, 28), discMat);
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(0.63, 36), discMat);
   disc.position.copy(prop.position);
   P.add(disc);
 
-  // hang points (risers start here, in harness coordinates) + hands
-  const riserBase = [new THREE.Vector3(-0.24, 0.72, 0.05), new THREE.Vector3(0.24, 0.72, 0.05)];
-  const riserTopLocal = [new THREE.Vector3(-0.3, 1.25, -0.02), new THREE.Vector3(0.3, 1.25, -0.02)];
-  const shoulder = [new THREE.Vector3(-0.2, 0.62, 0.12), new THREE.Vector3(0.2, 0.62, 0.12)];
-
-  // ---- lines + risers (world-to-body positions updated every frame) ----
-  const lineMat = new THREE.MeshBasicMaterial({ color: 0x404650 });
-  const riserMat = mat(0x222428, 0.1, 0.7);
-  const lines = attach.map((a) => {
-    const m = makeBar(0.012, lineMat, 3);
-    bodyGroup.add(m);
-    return { m, a };
-  });
-  const risers = [makeBar(0.025, riserMat, 4), makeBar(0.025, riserMat, 4)];
-  bodyGroup.add(...risers);
-
-  // beacon (strobe on the motor cage top)
+  // beacon (strobe on top of the hoop)
   const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), beaconMat);
-  beacon.position.set(0, 1.26, 0.74);
+  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), beaconMat);
+  beacon.position.set(0, 1.27, 0.62);
   P.add(beacon);
 
-  const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3();
+  // ---- limbs: joints in harness coordinates ----
+  const arms = [-1, 1].map((sd) => ({
+    sd, upper: N[sd < 0 ? 'upperL' : 'upperR'], fore: N[sd < 0 ? 'foreL' : 'foreR'],
+    shoulder: new THREE.Vector3(sd * 0.2, 0.60, 0.10), hand: new THREE.Vector3(), elbow: new THREE.Vector3(),
+    bend: new THREE.Vector3(sd * 0.75, -1, 0.35), inward: new THREE.Vector3(-sd * 0.15, 0.35, -1),
+    pulley: new THREE.Vector3(sd * 0.292, 1.08, 0.055),
+  }));
+  const legs = [-1, 1].map((sd) => ({
+    sd, thigh: N[sd < 0 ? 'thighL' : 'thighR'], shin: N[sd < 0 ? 'shinL' : 'shinR'], boot: N[sd < 0 ? 'bootL' : 'bootR'],
+    hip: new THREE.Vector3(sd * 0.10, 0.0, 0.0), knee: new THREE.Vector3(), foot: new THREE.Vector3(),
+  }));
+
+  // ---- lines: every segment is one instance of a thin bar (a single draw call) ----
+  // each side has A, B and C lines from their own riser; each main line forks in two under the wing. The brake line runs
+  // from the toggle through a pulley on the rear riser and fans out along the trailing edge.
+  const ROWS = [{ u: 0.10, z: -0.075, c: 0xb8323e }, { u: 0.34, z: -0.02, c: 0x404650 }, { u: 0.60, z: 0.04, c: 0x27518f }];
+  const FORKS = [[0.07, 0.24], [0.41, 0.58], [0.75, 0.92]];
+  const FAN = [0.34, 0.54, 0.74, 0.91];
+  const mains = [], ties = [];
+  const addTie = (f, u) => { const t = tie(f, u); ties.push(t); return t; };
+  for (const sd of [-1, 1]) for (const r of ROWS) for (const [fa, fb] of FORKS) {
+    mains.push({ from: new THREE.Vector3(sd * 0.302, 1.27, r.z), a: addTie(sd * fa, r.u), b: addTie(sd * fb, r.u), color: r.c });
+  }
+  const brakeFans = arms.map((A) => ({ arm: A, ties: FAN.map((f) => addTie(A.sd * f, 0.995)) }));
+  const nLines = mains.length * 3 + brakeFans.length * (2 + FAN.length);
+  const lineMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 4, 1, true), new THREE.MeshBasicMaterial({ color: 0xffffff }), nLines);
+  lineMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  lineMesh.frustumCulled = false;
+  {
+    let i = 0;
+    const c = new THREE.Color();
+    for (const m of mains) for (let k = 0; k < 3; k++) lineMesh.setColorAt(i++, c.setHex(m.color));
+    while (i < nLines) lineMesh.setColorAt(i++, c.setHex(0xe86a1c));
+  }
+  bodyGroup.add(lineMesh);
+  const _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _c = new THREE.Vector3();
+  function setLine(i, a, b, r) {
+    _d.subVectors(b, a);
+    const L = Math.max(_d.length(), 1e-4);
+    _q.setFromUnitVectors(UP, _d.multiplyScalar(1 / L));
+    lineMesh.setMatrixAt(i, _m.compose(_c.addVectors(a, b).multiplyScalar(0.5), _q, _s.set(r, L, r)));
+  }
+
+  const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3(), joint = new THREE.Vector3();
   const tmpQ = new THREE.Quaternion(), tmpQ2 = new THREE.Quaternion();
+  const FRONT = new THREE.Vector3(0, 0, -1), KNEE = new THREE.Vector3(0, 0.25, -1);
   let propAngle = 0, runPhase = 0, clock = 0;
 
   // harness coordinates -> bodyGroup coordinates (through the swing pivot)
@@ -388,20 +300,21 @@ export function createParaglider() {
   function poseLegs(onGround, speed, dt) {
     if (onGround && speed > 0.6) runPhase += dt * (3 + speed * 0.9);
     for (const L of legs) {
-      const hip = tmpA.set(L.s * 0.12, 0.02, -0.02);
-      let knee, foot;
+      let toe = 0.35;                                       // boot pitch, toes down
       if (onGround) {
-        const sw = speed > 0.6 ? Math.sin(runPhase + (L.s > 0 ? 0 : Math.PI)) : 0;
-        knee = tmpB.set(L.s * 0.13, -0.45, -0.1 - sw * 0.28);
-        foot = tmpC.set(L.s * 0.13, -0.9, 0.05 - sw * 0.45 + Math.max(0, sw) * 0.1);
-        foot.y += Math.max(0, -sw) * 0.18;
+        const run = speed > 0.6 ? 1 : 0;
+        const sw = run * Math.sin(runPhase + (L.sd > 0 ? 0 : Math.PI));
+        const lift = run * Math.max(0, Math.cos(runPhase + (L.sd > 0 ? 0 : Math.PI)));
+        L.foot.set(L.sd * 0.115, -0.86 + lift * 0.2 + Math.abs(sw) * run * 0.03, 0.02 - sw * 0.42);
+        toe = run * (0.55 * Math.max(0, -sw) - 0.3 * Math.max(0, sw));
       } else {
-        knee = tmpB.set(L.s * 0.16, -0.08, -0.42);
-        foot = tmpC.set(L.s * 0.14, -0.52, -0.55);
+        L.foot.set(L.sd * 0.145, -0.33, -0.56);
       }
-      setBar(L.thigh, hip, knee);
-      setBar(L.shin, knee, foot);
-      L.boot.position.set(foot.x, foot.y - 0.02, foot.z - 0.06);
+      reach(L.hip, L.foot, THIGH, SHIN, KNEE, L.knee);
+      aim(L.thigh, L.hip, L.knee, FRONT);
+      aim(L.shin, L.knee, L.foot, FRONT);
+      L.boot.position.copy(L.foot);
+      L.boot.rotation.set(-toe, -L.sd * 0.12, 0);
     }
   }
 
@@ -433,26 +346,25 @@ export function createParaglider() {
         posAttr.setXYZ(i, tmpA.x, tmpA.y, tmpA.z);
       }
       posAttr.needsUpdate = true;
-      canopy.geometry.computeVertexNormals();
-      for (const a of attach) {
-        const nx = Math.sin(a.f * CANOPY.arc), ny = Math.cos(a.f * CANOPY.arc);
-        deform(a.p, a.base.x, a.base.y, a.base.z, { f: a.f, u: a.u, nx, ny }, w, clock);
-      }
+      refreshNormals();
+      for (const t of ties) deform(t.p, t.base.x, t.base.y, t.base.z, t, w, clock);
     }
 
     poseLegs(s.onGround, s.speed || 0, dt);
 
-    // arms reach up to the risers; the hands come down with the brake toggles
-    for (const [i, arm] of [armL, armR].entries()) {
-      const brake = i === 0 ? w.brakeL : w.brakeR, sd = i === 0 ? -1 : 1;
-      const hand = tmpB.set(sd * 0.26, 0.78 - brake * 0.3, -0.62 + brake * 0.25);          // hands up in front of the face; brakes pull them down and back
-      const elbow = tmpA.set(sd * 0.3, 0.42, -0.06 + brake * 0.04);
-      setBar(arm, shoulder[i], elbow);
-      setBar(i === 0 ? foreL : foreR, elbow, hand);
-      fists[i].position.copy(hand);
-      const tp = tmpC.set(hand.x, hand.y - 0.1, hand.z + 0.02);
-      setBar(toggles[i], hand, tp);
-      setBar(cords[i], hand, riserTopLocal[i]);
+    // arms: hands up in front at the toggles; the brakes pull them down and back
+    for (const A of arms) {
+      const brake = A.sd < 0 ? w.brakeL : w.brakeR;
+      A.upper.visible = !inCockpit;
+      if (inCockpit) {   // from the pilot's own eyes: further out and forearms upright, clear of the camera's near plane
+        A.hand.set(A.sd * 0.33, 0.84 - brake * 0.28, -0.68 + brake * 0.06);
+        A.elbow.set(A.sd * 0.42, A.hand.y - 0.30, -0.64);
+      } else {
+        A.hand.set(A.sd * 0.27, 0.82 - brake * 0.42, -0.46 + brake * 0.22);
+        reach(A.shoulder, A.hand, ARM, FORE + GRIP, A.bend, A.elbow);
+        aim(A.upper, A.shoulder, A.elbow, A.inward);
+      }
+      aim(A.fore, A.elbow, A.hand, A.inward);
     }
     if (inCockpit) {                                                       // vario: ~10 Hz, only when you can read it
       varioSince += dt;
@@ -463,18 +375,27 @@ export function createParaglider() {
       }
     }
 
-    // risers and lines (riser tops in harness coordinates -> body; line ends on the canopy -> body)
-    for (let i = 0; i < 2; i++) {
-      toBody(riserBase[i], tmpA);
-      toBody(riserTopLocal[i], tmpB);
-      setBar(risers[i], tmpA, tmpB);
+    // lines: riser top -> fork -> wing; toggle -> pulley -> fan -> trailing edge
+    let li = 0;
+    const onWing = (t, out) => out.copy(t.p).applyMatrix4(canopyGroup.matrix);
+    for (const m of mains) {
+      toBody(m.from, tmpA); onWing(m.a, tmpB); onWing(m.b, tmpC);
+      joint.addVectors(tmpB, tmpC).multiplyScalar(0.5).lerp(tmpA, 0.3);
+      setLine(li++, tmpA, joint, 0.012);
+      setLine(li++, joint, tmpB, 0.009);
+      setLine(li++, joint, tmpC, 0.009);
     }
-    toBody(riserTopLocal[0], tmpA);
-    toBody(riserTopLocal[1], tmpC);
-    for (const L of lines) {
-      const top = tmpB.copy(L.a.p).applyMatrix4(canopyGroup.matrix);
-      setBar(L.m, L.a.side < 0 ? tmpA : tmpC, top);
+    for (const F of brakeFans) {
+      toBody(F.arm.hand, tmpA); toBody(F.arm.pulley, tmpB);
+      if (inCockpit) { setLine(li++, tmpA, tmpC.set(tmpA.x * 1.05, tmpA.y + 0.8, tmpA.z + 0.05), 0.006); }     // straight up, out of sight
+      else setLine(li++, tmpA, tmpB, 0.007);
+      joint.set(0, 0, 0);
+      for (const t of F.ties) joint.add(onWing(t, tmpC));
+      joint.multiplyScalar(1 / F.ties.length).lerp(tmpB, 0.28);
+      setLine(li++, tmpB, joint, 0.010);
+      for (const t of F.ties) setLine(li++, joint, onWing(t, tmpC), 0.008);
     }
+    lineMesh.instanceMatrix.needsUpdate = true;
 
     // propeller
     propAngle += dt * (s.crashed ? 0 : 0.2 + (s.throttle || 0)) * 110;

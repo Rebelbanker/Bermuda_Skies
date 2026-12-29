@@ -11,6 +11,7 @@ import { createUltralight } from './ultralight.js';
 import { createParaglider } from './paraglider.js';
 import { createGoose, createClipper } from './seaplanes.js';
 import { startPositions, getWorld, height, meshHeight } from './terrain.js';
+import { rocks } from './shore-solid.js';
 import { INTO_WIND_DEG } from './wind.js';
 
 // ---- the jet, wrapped to the common visual interface ----
@@ -22,13 +23,32 @@ function wrapJet(j, gaugeCanvas) {
   return {
     ...j,
     gaugeTexture,
-    update(s) { j.setThrottleGlow(s.throttle); j.setSurfaces(s.surf); },
+    update(s, dt = 0) { j.setThrottleGlow(s.throttle); j.setSurfaces(s.surf); if (j.setAirbrake) j.setAirbrake(s.airbrake, dt); if (j.setControls) j.setControls(s); },
     applyView(view) {
       const inCockpit = view === 'cockpit' || view === 'hud';
       j.bodyGroup.visible = !inCockpit;
       j.cockpitGroup.visible = inCockpit;                 // canopy bracing, glare shield and consoles in both
       if (j.panelGroup) j.panelGroup.visible = view === 'cockpit';     // the instrument panel only in the cockpit view
       j.gearGroup.visible = true;
+    },
+  };
+}
+
+// ---- the Lightning's radar scope: land echoes ahead, from the real terrain, sampled twice a second while the cockpit is in view
+function withRadar(vis) {
+  let echoes = [], next = 0;
+  const paint = vis.paintGauges;
+  return {
+    ...vis,
+    paintGauges(s) {
+      if (s.t >= next || s.t < next - 1) {
+        next = s.t + 0.5; echoes = [];
+        for (let i = -5; i <= 5; i++) {                     // +-40 deg, out to 16 km
+          const a = (s.trueHeading + i * 8) * Math.PI / 180;
+          for (let r = 1; r <= 8; r++) if (height(s.x + Math.sin(a) * r * 2000, s.z - Math.cos(a) * r * 2000) > 1) echoes.push([i / 5, r / 8.5, 1]);
+        }
+      }
+      paint({ ...s, echoes });
     },
   };
 }
@@ -101,7 +121,7 @@ export const AIRCRAFT = {
     id: 'jet', kind: 'jet', name: 'Alpha Jet', label: 'ALPHA JET',
     airframe: AIRFRAMES.jet, gearH: gearHeight(AIRFRAMES.jet),
     groundHeight: height,
-    makeModel: () => createFlightModel({ groundHeight: height, airframe: AIRFRAMES.jet }),
+    makeModel: () => createFlightModel({ groundHeight: height, solids: rocks, airframe: AIRFRAMES.jet }),
     makeVisual: ({ gaugeCanvas }) => wrapJet(createJet({ gaugeCanvas }), gaugeCanvas),
     starts() { const s = startPositions(); return { ground: s.runway, air: { ...s.airborne, trimThrottle: true } }; },
     startLabels: { ground: '✈ Take off from TXKF · runway 12', air: '☁ Start in flight · 2,000 ft' },
@@ -132,6 +152,7 @@ export const AIRCRAFT = {
       return hint;
     },
     crash: {
+      rocks: ['CRASHED — ROCKS', 'The south shore is limestone, and it does not move for a jet.'],
       splashdown: ['SPLASHDOWN', 'The Atlantic claims another Alpha Jet. Bermuda is shallow for a reason.'],
       'hard-landing': ['CRASHED — HARD LANDING', 'That was less of a landing and more of a recommendation.'],
       'gear-up': ['CRASHED — GEAR UP', 'The sky has its uses too.'],
@@ -147,8 +168,8 @@ export const AIRCRAFT = {
     id: 'lightning', kind: 'jet', name: 'Lightning F6', label: 'LIGHTNING',
     airframe: AIRFRAMES.lightning, gearH: gearHeight(AIRFRAMES.lightning),
     groundHeight: height,
-    makeModel: () => createFlightModel({ groundHeight: height, airframe: AIRFRAMES.lightning }),
-    makeVisual: ({ gaugeCanvas }) => wrapJet(createLightning({ gaugeCanvas }), gaugeCanvas),
+    makeModel: () => createFlightModel({ groundHeight: height, solids: rocks, airframe: AIRFRAMES.lightning }),
+    makeVisual: ({ gaugeCanvas }) => withRadar(wrapJet(createLightning({ gaugeCanvas }), gaugeCanvas)),
     starts() {
       const s = startPositions();
       const hd = -s.airborne.yaw, V = 190;                    // ~370 kt: the Lightning is fast
@@ -184,6 +205,7 @@ export const AIRCRAFT = {
       return hint;
     },
     crash: {
+      rocks: ['CRASHED — ROCKS', 'Those crags are solid limestone. Give the cliffs some room.'],
       splashdown: ['SPLASHDOWN', 'The Atlantic claims another Lightning. At that speed the water is very hard.'],
       'hard-landing': ['CRASHED — HARD LANDING', 'The Lightning wants a firm, flat touchdown: not a drop, not a stall.'],
       'gear-up': ['CRASHED — GEAR UP', 'The belly tank is not a landing gear.'],
@@ -199,7 +221,7 @@ export const AIRCRAFT = {
     id: 'ultralight', kind: 'ultralight', name: 'Ultralight', label: 'ULTRALIGHT',
     airframe: AIRFRAMES.ultralight, gearH: gearHeight(AIRFRAMES.ultralight),
     groundHeight: meshHeight,       // wheels on the rendered ground
-    makeModel: () => createFlightModel({ groundHeight: meshHeight, airframe: AIRFRAMES.ultralight }),
+    makeModel: () => createFlightModel({ groundHeight: meshHeight, solids: rocks, airframe: AIRFRAMES.ultralight }),
     makeVisual: ({ gaugeCanvas }) => createUltralight({ gaugeCanvas }),
     starts() {
       const s = startPositions();
@@ -244,6 +266,7 @@ export const AIRCRAFT = {
       return hint;
     },
     crash: {
+      rocks: ['CRASHED — ROCKS', 'Limestone beats aluminium tube. Keep clear of the crags.'],
       splashdown: ['SPLASHDOWN', 'Ultralights make poor boats. Keep some land within gliding distance.'],
       'hard-landing': ['CRASHED — HARD LANDING', 'The gear is aluminium tube and good intentions. Flare with ↓ and carry a little power.'],
       'wings-off': ['CRASHED — WINGTIP STRIKE', 'Wings level before the wheels touch.'],
@@ -258,7 +281,7 @@ export const AIRCRAFT = {
     id: 'ppg', kind: 'ppg', name: 'Powered paraglider', label: 'PARAGLIDER',
     airframe: AIRFRAMES.ppg, gearH: gearHeight(AIRFRAMES.ppg),
     groundHeight: meshHeight,       // feet on the rendered ground
-    makeModel: () => createFlightModel({ groundHeight: meshHeight, airframe: AIRFRAMES.ppg }),
+    makeModel: () => createFlightModel({ groundHeight: meshHeight, solids: rocks, airframe: AIRFRAMES.ppg }),
     makeVisual: () => createParaglider(),
     starts() {
       const b = beachStart();
@@ -300,6 +323,7 @@ export const AIRCRAFT = {
       return hint;
     },
     crash: {
+      rocks: ['CRASHED — ROCKS', 'The rocks are solid. Pick the open sand, and turn away from the crags early.'],
       splashdown: ['SPLASHDOWN', 'Wet wing, wet motor, wet pilot. Keep the beach within gliding reach.'],
       'hard-landing': ['CRASHED — HARD LANDING', 'Feet first is the plan — but slow down first: flare with ↓ just before touching down.'],
       'wings-off': ['CRASHED — WING DOWN', 'Level the wing (release ← / →) before your feet touch.'],
@@ -313,7 +337,7 @@ export const AIRCRAFT = {
     id: 'goose', kind: 'seaplane', name: 'Grumman Goose', label: 'GOOSE',
     airframe: AIRFRAMES.goose, gearH: 0,                        // the keel is the model origin: height above the water
     groundHeight: meshHeight,       // the hull rides on the sea (flat at 0) and on the sea bed
-    makeModel: () => createFlightModel({ groundHeight: meshHeight, airframe: AIRFRAMES.goose }),
+    makeModel: () => createFlightModel({ groundHeight: meshHeight, solids: rocks, airframe: AIRFRAMES.goose }),
     makeVisual: ({ gaugeCanvas }) => createGoose({ gaugeCanvas }),
     starts() {
       return {
@@ -324,7 +348,7 @@ export const AIRCRAFT = {
     startLabels: { ground: '⚓ Take off from the Great Sound', air: '☁ Start in flight · 1,000 ft' },
     groundTag: 'GREAT SOUND',
     camera: {
-      eye: { up: 2.1, fwd: 4.1 }, rear: { up: 2.6, fwd: -0.5 },
+      eye: { up: 2.1, fwd: 4.1, right: -0.46 }, rear: { up: 2.6, fwd: -0.5 },
       chase: { up: 4.4, back: 19, right: 1.0, lookAhead: 24, lookUp: 1.2 },
       side: { dist: 26, up: 2.5, fwd: -1 }, fovPerMs: 0.06, minCamAgl: 1.8,
       menuOrbit: 1900,
@@ -340,6 +364,7 @@ export const AIRCRAFT = {
     stall: true,
     hint: (s, c) => seaplaneHint(c, s, { liftKt: 56, stepKt: 40, apprKt: '65–75', amphibian: true }),
     crash: {
+      rocks: ['CRASHED — ROCKS', 'Limestone and boiler reefs sink ships and flying boats alike.'],
       splashdown: ['SPLASHDOWN', 'A Goose lands on the hull, wheels UP (G). Come in flat, not in a dive.'],
       'gear-down': ['FLIPPED — WHEELS DOWN ON THE WATER', 'The wheels dig in and the Goose goes over. Gear UP (G) for the sea.'],
       'gear-up': ['CRASHED — GEAR UP', 'On land the Goose needs its wheels. Gear DOWN (G) for the runway.'],
@@ -358,7 +383,7 @@ export const AIRCRAFT = {
     id: 'clipper', kind: 'seaplane', name: 'Boeing 314 Clipper', label: 'CLIPPER',
     airframe: AIRFRAMES.clipper, gearH: 0,
     groundHeight: meshHeight,
-    makeModel: () => createFlightModel({ groundHeight: meshHeight, airframe: AIRFRAMES.clipper }),
+    makeModel: () => createFlightModel({ groundHeight: meshHeight, solids: rocks, airframe: AIRFRAMES.clipper }),
     makeVisual: ({ gaugeCanvas }) => createClipper({ gaugeCanvas }),
     starts() {
       return {
@@ -369,7 +394,7 @@ export const AIRCRAFT = {
     startLabels: { ground: '⚓ Take off from Darrell\'s Island · the old flying-boat base', air: '☁ Start in flight · 1,200 ft' },
     groundTag: 'DARRELL\'S IS.',
     camera: {
-      eye: { up: 5.9, fwd: 10.4 }, rear: { up: 6.6, fwd: -0.5 },
+      eye: { up: 5.9, fwd: 10.4, right: -0.60 }, rear: { up: 6.6, fwd: -0.5 },
       chase: { up: 9.5, back: 46, right: 1.5, lookAhead: 50, lookUp: 2.5 },
       side: { dist: 62, up: 6, fwd: -2 }, fovPerMs: 0.035, minCamAgl: 3.5,
       menuOrbit: 4300,
@@ -385,6 +410,7 @@ export const AIRCRAFT = {
     stall: true,
     hint: (s, c) => seaplaneHint(c, s, { liftKt: 67, stepKt: 50, apprKt: '70–80', amphibian: false }),
     crash: {
+      rocks: ['CRASHED — ROCKS', 'Boiler reefs are why Bermuda has so many wrecks. Look for clear water.'],
       splashdown: ['SPLASHDOWN', 'The Clipper is a boat with wings: flat, nose up and slow, never in a dive.'],
       aground: ['AGROUND', 'A Clipper draws over two metres. The Sound is shallow in places: keep to the open water.'],
       swamped: ['SWAMPED', 'Too hard on the water: the hull took the sea. Land flatter, with the nose up and a touch of power.'],

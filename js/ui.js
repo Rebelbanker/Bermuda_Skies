@@ -3,6 +3,7 @@
 function byId(id) { return document.getElementById(id); }
 
 const CRASH_TEXT_JET = {
+  beach: ['CRASHED — BEACH', 'You met the stairs or an umbrella. The open sand is softer.'],
   splashdown: ['SPLASHDOWN', 'The Atlantic claims another Alpha Jet. Bermuda is shallow for a reason.'],
   'hard-landing': ['CRASHED — HARD LANDING', 'That was less of a landing and more of a recommendation.'],
   'gear-up': ['CRASHED — GEAR UP', 'The sky has its uses too.'],

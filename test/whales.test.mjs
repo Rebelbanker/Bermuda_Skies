@@ -1,7 +1,7 @@
 // Humpback whales off the launch beach: body shape, geometry sanity, and a long simulated run on the real depth map.
 import { loadWorldNode } from '../js/world.js';
 import { buildSeabed, seabedAt } from '../js/seabed.js';
-import { createPod, bodyProfile, findStart, pickWaypoint, mulberry32, MIN_DEPTH, POD } from '../js/whales-plan.js';
+import { createPod, bodyProfile, findPatch, pickWaypoint, mulberry32, whaleDepth, MIN_DEPTH, PATCH, POD } from '../js/whales-plan.js';
 import { bodyGeometry, flipperGeometry, flukeGeometry } from '../js/whales.js';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -37,13 +37,13 @@ const dataDir = fileURLToPath(new URL('../data/', import.meta.url));
 if (!fs.existsSync(dataDir + 'bermuda.json')) { console.log('  --  pod checks skipped (run "npm run bake" first)'); }
 else {
   const w = await loadWorldNode(dataDir), sb = buildSeabed(w);
-  const depthAt = (x, z) => (w.classAt(x, z) !== 0 ? 0 : seabedAt(sb, x, z).depth);
+  const depthAt = (x, z) => whaleDepth(w.classAt(x, z) === 0, seabedAt(sb, x, z));       // 0 on land and on reef
   const home = w.computeBeachStart();
   const hd = home.headingDeg * Math.PI / 180, prefer = Math.atan2(-Math.cos(hd), Math.sin(hd));
-  const s = findStart(depthAt, home, 4200, prefer);
+  const s = findPatch(depthAt, home, prefer);
   const sd = Math.hypot(s.x - home.x, s.z - home.z);
-  check('the pod starts in 60 ft or deeper water 0.6-3.5 km off the launch beach', depthAt(s.x, s.z) >= MIN_DEPTH && sd > 600 && sd < 3500, depthAt(s.x, s.z) + ' m, ' + Math.round(sd) + ' m out');
-  check('MIN_DEPTH is about 60 ft', MIN_DEPTH * 3.28 > 55 && MIN_DEPTH * 3.28 < 64);
+  check('the pod starts in open water, clear of reef, 0.8-1.4 km off the launch beach', depthAt(s.x, s.z) >= MIN_DEPTH && sd > 800 && sd < 1400, depthAt(s.x, s.z) + ' m, ' + Math.round(sd) + ' m out');
+  check('MIN_DEPTH is about 50 ft', MIN_DEPTH * 3.28 > 45 && MIN_DEPTH * 3.28 < 55);
 
   const run = (seed, seconds) => {
     const pod = createPod({ seed, depthAt, home, prefer });
@@ -60,18 +60,20 @@ else {
     r.stats = pod.stats; r.pod = pod; return r;
   };
   const a = run(11, 3600);
-  check('over an hour the pod never enters water shallower than about 56 ft', a.minPod >= MIN_DEPTH - 0.4 && a.minWhale >= MIN_DEPTH - 0.8, 'pod ' + a.minPod + ' whale ' + a.minWhale);
+  check('over an hour the pod never enters water shallower than about 46 ft, or over a reef', a.minPod >= MIN_DEPTH - 0.4 && a.minWhale >= MIN_DEPTH - 0.8, 'pod ' + a.minPod + ' whale ' + a.minWhale);
   check('only a breach takes a whale out of the water', a.maxY <= -0.04, 'max y ' + a.maxY.toFixed(2));
   check('a breach clears the water by 1.5-6 m (centre of the whale)', a.maxFlyY > 1.5 && a.maxFlyY < 6, a.maxFlyY.toFixed(2));
   check('the pod keeps together (every whale within 80 m of the pod centre) and swims at no more than 5 m/s', a.maxSep < 80 && a.maxV <= 5.01, a.maxSep.toFixed(0) + ' m, ' + a.maxV.toFixed(1) + ' m/s');
-  check('the pod stays within 4 km of the launch beach and comes in toward the 60 ft water now and then', a.maxHome < 4000 && a.nearest < 2300, 'max ' + Math.round(a.maxHome) + ', nearest ' + Math.round(a.nearest));
+  check('the pod stays 0.8-1.7 km from the launch beach all hour', a.maxHome < 1700 && a.nearest > 800, 'max ' + Math.round(a.maxHome) + ', nearest ' + Math.round(a.nearest));
   const st = a.stats;
   check('in an hour: blows every few seconds, several sounding dives, at least one spy-hop and one breach', st.blows > 200 && st.flukes >= 4 && st.spyhops >= 1 && st.breaches >= 1, JSON.stringify(st));
   check('breaches are rare (under one a minute across the pod)', st.breaches < 60, st.breaches + '');
   const b = run(11, 600), c = run(11, 600);
   check('the simulation is deterministic for a given seed', Math.abs(b.pod.x - c.pod.x) < 1e-9 && Math.abs(b.pod.whales[2].z - c.pod.whales[2].z) < 1e-9);
+  const far = [1, 2, 3, 4].map((seed) => { const p = createPod({ seed, depthAt, home, prefer }); let d = 0; for (let t = 0; t < 3600; t += 0.1) { const x = p.x, z = p.z; p.update(0.1); d += Math.hypot(p.x - x, p.z - z); } return d; });
+  check('the pod keeps moving (over 3 km swum in an hour, four other seeds)', Math.min(...far) > 3000, far.map(Math.round).join());
   const rng = mulberry32(3); let wpOK = 0, wpN = 0;
-  for (let i = 0; i < 40; i++) { const wp = pickWaypoint(rng, depthAt, home, 3600, s); if (wp) { wpN++; if (wp.depth >= MIN_DEPTH && depthAt(wp.x, wp.z) >= MIN_DEPTH) wpOK++; } }
+  for (let i = 0; i < 40; i++) { const wp = pickWaypoint(rng, depthAt, s, PATCH, s); if (wp) { wpN++; if (wp.depth >= MIN_DEPTH && depthAt(wp.x, wp.z) >= MIN_DEPTH) wpOK++; } }
   check('every waypoint is in water of the minimum depth or deeper', wpN > 30 && wpOK === wpN, wpOK + '/' + wpN);
 }
 console.log(`\n${passed} passed, ${failed} failed`);

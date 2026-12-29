@@ -5,6 +5,7 @@ import os, sys, math
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from kit import *
+from shapes import pipe, rbox, ball, body as lump, PAINT, FLAT
 
 reset()
 Z = lambda px: (px - 666) / 68.1 - 5.4
@@ -23,6 +24,9 @@ steel = mat('steel', 0x8a909a, 0.7, 0.35)
 burnt = mat('burnt', 0x6d6660, 0.5, 0.45)
 tyre = mat('tyre', 0x1d1f22, 0.0, 0.9)
 yellow = mat('yellow', 0xf2c21b, 0.0, 0.6)
+suit = mat('suit', 0x5d6b45, 0.0, 0.7)
+skinm = mat('skin', 0xe0ac86, 0.0, 0.7)
+lamp = mat('lamp', 0xfff3c0, kind='glass')
 canopy = mat('canopy', 0x9bd6ff, kind='canopy')
 
 root = node('model')
@@ -58,7 +62,7 @@ def zs_between(a, b, step=0.2):
 V, F, FM = loft([[fus(z, 2 * math.pi * k / 48) for k in range(48)] for z in zs_between(Z0, Z1)], cap0=False)
 mesh('fuselage', V, F, silver, body, FM)
 
-def patch(name, fn, u0, u1, v0, v1, m, nu=10, nv=8, parent=body, flags=('noToon', 'noOutline'), out=None):
+def patch(name, fn, u0, u1, v0, v1, m, nu=10, nv=8, parent=body, flags=PAINT, out=None):
     """a sheet lying on a surface; `out(point)` is the direction it must face (default: away from the fuselage axis)."""
     rings = [[fn(u0 + (u1 - u0) * i / nu, v0 + (v1 - v0) * j / nv) for j in range(nv + 1)] for i in range(nu + 1)]
     V, F, FM = loft(rings, False, False, closed=False)
@@ -80,6 +84,29 @@ for i, th in enumerate([0.12, math.pi - 0.12]):
     patch(f'long{i}', lambda u, v: fus(u, v, 0.006), Z(843), Z(1370), th - 0.008, th + 0.008, line, nu=40, nv=1)
 # matt anti-glare panel ahead of the windscreen
 patch('glare', lambda u, v: fus(u, v, 0.008), Z(690), Z(775), math.pi / 2 - 0.62, math.pi / 2 + 0.62, ink, nu=8, nv=10)
+
+# ---- airbrakes: a curved door high on each side of the rear fuselage, hinged along its front edge, opening 50 deg ----
+# position and size from the side view in the BAC course notes (Airframe A, introduction p. 2; Airframe B, sec. 8, ch. 5)
+AB_Z0, AB_Z1 = 4.89, 5.58
+AB_HI = TOP(AB_Z1) - 0.13; AB_LO = AB_HI - 0.53      # just below the top line, 0.53 m high
+def fus_th(z, y):                                      # angle on the right-hand skin at height y
+    e, top, bot = EX(z), TOP(z), BOT(z)
+    return math.asin(((y - (top + bot) / 2) / ((top - bot) / 2)) ** (e / 2))
+for sd, S in ((-1, 'L'), (1, 'R')):
+    def ab(z, v, off, sd=sd):                          # v: 0 = lower edge, 1 = upper edge
+        a, b = fus_th(z, AB_LO), fus_th(z, AB_HI)
+        x, y, z = fus(z, a + (b - a) * v, off)
+        return (sd * x, y, z)
+    patch(f'ab_bay{S}', lambda z, v: ab(z, v, 0.004), AB_Z0 + 0.02, AB_Z1 - 0.02, 0.03, 0.97, ink, nu=6, nv=10)
+    lo, hi = ab(AB_Z0, 0, 0.0), ab(AB_Z0, 1, 0.0)
+    axis = [sd * (hi[i] - lo[i]) for i in range(3)]    # + angle swings the rear edge outwards on both sides
+    piv = node(f'airbrake{S}', tuple((lo[i] + hi[i]) / 2 for i in range(3)), body, axis=axis)
+    vs = [k / 10 for k in range(11)]
+    rings = [[ab(z, v, 0.020) for v in vs] + [ab(z, v, -0.025) for v in reversed(vs)] for z in zs_between(AB_Z0, AB_Z1, 0.12)]
+    V, F, FM = loft(rings)
+    mesh(f'airbrake{S}_door', V, F, silver, piv, FM, sharp=50)
+    foot, eye = ab(AB_Z0 + 0.06, 0.5, -0.16), ab(AB_Z0 + 0.42, 0.5, -0.075)      # the hydraulic jack, inside the fuselage when shut
+    tube(foot, eye, 0.032, 0.026, name=f'airbrake{S}_jack', m=steel, parent=piv)
 
 # ---- intake: polished lip, dark duct, shock cone ----
 IY = (TOP(Z0) + BOT(Z0)) / 2
@@ -110,9 +137,22 @@ for i, th in enumerate([0.16, math.pi - 0.16]):
 for i, th in enumerate([1.12, math.pi - 1.12]):
     patch(f'pillar{i}', lambda u, v: can(u, v, 0.012), Z(754), Z(838), th - 0.035, th + 0.035, dark, nu=12, nv=1)
 hz = Z(878)
-revolve([(-0.15, 0.001), (-0.12, 0.10), (-0.05, 0.145), (0.04, 0.15), (0.12, 0.11), (0.15, 0.001)], (0, TOP(hz) + 0.1, hz), axis='y', name='helmet', m=white, parent=body, n=20)
-tube((0, TOP(hz) + 0.09, hz - 0.14), (0, TOP(hz) + 0.09, hz - 0.11), 0.09, name='visor', m=dark, parent=body)
-tube((0, TOP(hz) - 0.2, hz + 0.28), (0, TOP(hz) + 0.22, hz + 0.3), 0.15, 0.13, n=8, name='headbox', m=dark, parent=body)
+hy = TOP(hz) + 0.1
+# pilot: bone dome with a red band, dark visor, oxygen mask and hose, shoulders and straps
+ball('helmet', (0, hy, hz), (0.142, 0.15, 0.155), white, body, n=22)
+sheetf = lambda a, v: (math.sin(a) * 0.149 * math.cos(v), hy + 0.157 * math.sin(v), hz - math.cos(a) * 0.162 * math.cos(v))
+patch('visor', sheetf, -1.05, 1.05, -0.12, 0.5, dark, nu=12, nv=5, out=lambda p: (p[0], p[1] - hy, p[2] - hz))
+patch('hband', lambda a, v: (v, hy + 0.153 * math.sin(a), hz - 0.158 * math.cos(a)), 0.55, 2.7, -0.03, 0.03, red, nu=14, nv=2, out=lambda p: (0, p[1] - hy, p[2] - hz))
+ball('mask', (0, hy - 0.07, hz - 0.125), (0.062, 0.062, 0.06), dark, body, n=12)
+pipe('hose', [(0, hy - 0.1, hz - 0.15), (0.05, hy - 0.17, hz - 0.17), (0.09, hy - 0.26, hz - 0.12)], 0.02, dark, body, n=8, sub=3, flags=FLAT)
+rbox('shoulders', (0, hy - 0.235, hz + 0.03), (0.44, 0.2, 0.24), 0.08, suit, body)
+for sx in (-1, 1):
+    rbox(f'strap{sx}', (sx * 0.09, hy - 0.215, hz + 0.02), (0.045, 0.2, 0.255), 0.01, dark, body, flags=FLAT)
+# ejection seat: headbox, drogue container and the striped face-blind handles
+rbox('headbox', (0, hy - 0.04, hz + 0.24), (0.3, 0.42, 0.14), 0.04, dark, body)
+rbox('seatpad', (0, hy - 0.02, hz + 0.165), (0.2, 0.2, 0.04), 0.015, red, body, flags=FLAT)
+for sx in (-1, 1):
+    pipe(f'blind{sx}', [(sx * 0.03, hy + 0.17, hz + 0.2), (sx * 0.03, hy + 0.215, hz + 0.15), (sx * 0.1, hy + 0.215, hz + 0.15), (sx * 0.1, hy + 0.17, hz + 0.2)], 0.013, yellow, body, n=8, sub=3, flags=FLAT)
 
 # ---- ventral fuel tank and its strake ----
 vt = [(Z(a), Y(b), w) for a, b, w in [(940, 376, 0.10), (980, 388, 0.42), (1060, 402, 0.55), (1160, 412, 0.60), (1300, 411, 0.60), (1390, 400, 0.48), (1450, 386, 0.22)]]
@@ -187,6 +227,7 @@ for sd, S in ((-1, 'L'), (1, 'R')):
 
 # ------------------------------------------------------------------------------------------------ tailplane (all-moving)
 SY = -0.66
+STAB_HINGE = 5.8 + 0.5 * 1.95      # half way along the exposed root chord, as sketched in the BAC course notes (Airframe B, sec. 8, ch. 4, p. 9)
 for sd, S in ((-1, 'L'), (1, 'R')):
     le = pl([(0.45, 5.8), (2.12, 8.4), (2.2, 8.66)]); te = pl([(0.45, 7.75), (1.1, 8.56), (1.8, 8.74), (2.2, 8.68)])
     rings = []
@@ -194,7 +235,7 @@ for sd, S in ((-1, 'L'), (1, 'R')):
         c = max(0.03, te(x) - le(x))
         us = [(1 - math.cos(math.pi * k / 10)) / 2 for k in range(11)]
         rings.append([(sd * x, SY + naca(u, 0.05) * c, le(x) + u * c) for u in us] + [(sd * x, SY - naca(u, 0.05) * c, le(x) + u * c) for u in reversed(us)])
-    piv = node(f'stab{S}', (0, SY, 7.55), body)
+    piv = node(f'stab{S}', (0, SY, STAB_HINGE), body)
     V, F, FM = loft(rings)
     mesh(f'stab{S}_skin', V, F, wingm, piv, FM, sharp=50)
 
@@ -258,8 +299,37 @@ for sd in (-1, 1):
             return (s * (side_x(z, y) + o), y, z)
         patch(f'fr{sd}{int(rr * 100)}', disc, 0, 2 * math.pi, 0.0, rr, mm, nu=32, nv=3)
     z0, y0 = Z(815), 0.28
-    plate(f'tri{sd}', [(sd * (side_x(z, y) + 0.015), y, z) for z, y in [(z0, y0), (z0 + 0.34, y0 + 0.12), (z0 + 0.34, y0 - 0.12)]], (0.006, 0, 0), yellow, flags=('noOutline', 'noToon'))
+    plate(f'tri{sd}', [(sd * (side_x(z, y) + 0.015), y, z) for z, y in [(z0, y0), (z0 + 0.34, y0 + 0.12), (z0 + 0.34, y0 - 0.12)]], (0.006, 0, 0), yellow, flags=PAINT)
 
+# ---- cable ducts along both sides, spine air scoops, blade aerials, gun ports in the ventral pack, refuelling probe ----
+for sd in (-1, 1):
+    dz = [Z(815), Z(850), Z(1000), Z(1200), Z(1360), Z(1420)]
+    lump(f'duct{sd}', [(z, sd * (side_x(z, -0.42) - 0.02), -0.42, w, h) for z, w, h in zip(dz, (0.01, 0.06, 0.075, 0.075, 0.06, 0.01), (0.02, 0.10, 0.12, 0.12, 0.10, 0.02))], silver, body, n=14, sub=6)
+    for i, px in enumerate((905, 1163, 1300)):               # duct straps
+        z = Z(px)
+        lump(f'dstrap{sd}{i}', [(z - 0.012, sd * (side_x(z, -0.42) - 0.02), -0.42, 0.080, 0.125), (z + 0.012, sd * (side_x(z, -0.42) - 0.02), -0.42, 0.080, 0.125)], line, body, n=14, sub=1, flags=FLAT)
+    z = Z(985)
+    tube((sd * (VW(z) * 0.80), -1.02, z - 0.02), (sd * (VW(z) * 0.80), -1.02, z + 0.4), 0.05, name=f'gun{sd}', m=steel, parent=body)
+    tube((sd * (VW(z) * 0.80), -1.02, z - 0.03), (sd * (VW(z) * 0.80), -1.02, z - 0.018), 0.034, name=f'gunbore{sd}', m=ink, parent=body, flags=FLAT)
+    for i, (za, ya, w, h) in enumerate(((-4.7, -0.1, 0.42, 0.26), (-0.4, 0.2, 0.5, 0.3), (0.9, 0.24, 0.34, 0.24), (2.2, 0.26, 0.4, 0.24), (3.35, 0.3, 0.3, 0.22))):   # access panels, drawn as outlines
+        q = lambda a, b: (sd * (side_x(za + a, ya + b) + 0.007), ya + b, za + a)
+        t = 0.009; o = lambda p: (sd, 0, 0)
+        for j, (a0, a1, b0, b1) in enumerate(((0, w, 0, t), (0, w, h - t, h), (0, t, 0, h), (w - t, w, 0, h))):
+            patch(f'hatch{sd}{i}{j}', q, a0, a1, b0, b1, line, nu=4, nv=3, out=o)
+    # serial number on the rear fuselage
+    text_mesh('XS903', 0.26, lambda a, b, s=sd: (s * (side_x(4.86 - s * a, -0.22 + b) + 0.014), -0.22 + b, 4.86 - s * a), f'serial{sd}', ink, body, flags=PAINT)
+    # red and white bars on the nose, just behind the intake lip
+    for i, (a, b, m_) in enumerate(((0.16, 0.40, red), (0.40, 0.48, white), (0.48, 0.56, red))):
+        patch(f'nosebar{sd}{i}', lambda z, t_: (lambda p: (sd * p[0], p[1], p[2]))(fus(z, t_, 0.008)), Z0 + a, Z0 + b, -0.9, 0.95, m_, nu=2, nv=16, out=lambda p: (sd, 0, 0))
+for i, (px, h) in enumerate(((1010, 0.26), (1290, 0.2))):
+    z = Z(px); t_ = TOP(z)
+    plate(f'aerial{i}', [(0, t_ - 0.02, z), (0, t_ + h, z + 0.12), (0, t_ + h, z + 0.22), (0, t_ - 0.02, z + 0.26)], (0.03, 0, 0), white)
+z = Z(1090); t_ = TOP(z)                                     # spine cooling scoop
+lump('scoop', [(z, 0, t_ + 0.03, 0.12, 0.07), (z + 0.3, 0, t_ + 0.03, 0.12, 0.07), (z + 0.75, 0, t_ - 0.02, 0.03, 0.03)], silver, body, n=16, sub=4)
+rbox('scoop_in', (0, t_ + 0.045, z - 0.004), (0.17, 0.07, 0.012), 0.005, ink, body, flags=FLAT)
+# in-flight refuelling probe, fixed under the left wing
+pipe('probe', [(-1.55, wy(1.55) - 0.10, 1.3), (-1.55, wy(1.55) - 0.30, 0.7), (-1.55, wy(1.55) - 0.32, -0.6), (-1.55, wy(1.55) - 0.30, -2.7)], 0.055, silver, body, n=12, sub=6)
+tube((-1.55, wy(1.55) - 0.30, -2.7), (-1.55, wy(1.55) - 0.30, -2.86), 0.05, 0.02, name='probe_tip', m=red, parent=body)
 # ------------------------------------------------------------------------------------------------ landing gear
 def wheel(name, c, rr, rt, parent):
     revolve([(-rt, rr * 0.55), (-rt, rr * 0.83), (-rt * 0.6, rr * 0.98), (0, rr), (rt * 0.6, rr * 0.98), (rt, rr * 0.83), (rt, rr * 0.55)],
@@ -276,6 +346,7 @@ tube((0, Y(384), Z(845)), (0, -1.62, Z(822)), 0.032, name='n_drag', m=steel, par
 tube((-0.16, wy_, Z(838)), (0.16, wy_, Z(838)), 0.04, name='n_axle', m=steel, parent=g)
 for k, wx in enumerate([0.14]):
     wheel('n_wheel', (wx, wy_, Z(838)), 0.3, 0.085, g)
+revolve([(-0.05, 0.001), (-0.045, 0.075), (0.05, 0.05), (0.055, 0.001)], (0, -1.15, Z(816) - 0.1), name='n_lamp', m=[lamp, dark], fmat=[0, 1, 1], parent=g, n=14)
 plate('n_door', [(-0.3, BOT(Z(825)), Z(785)), (-0.34, BOT(Z(825)) - 0.55, Z(790)), (-0.34, BOT(Z(825)) - 0.55, Z(820)), (-0.3, BOT(Z(825)), Z(830))], (0.025, 0, 0), silver, parent=g)
 for sd, S in ((-1, 'L'), (1, 'R')):
     top = (sd * 1.85, wy(1.85) - 0.05, 2.5)

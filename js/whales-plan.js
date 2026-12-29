@@ -1,12 +1,16 @@
 // Humpback whales off the paraglider launch beach: where the pod goes and what each whale is doing. Pure functions and state
 // (no THREE), unit-tested in test/whales.test.mjs; the model, tinting and spray are in whales.js.
 //
-// A pod of four (cow, calf, two adults) cruises slowly (about 4 knots) between waypoints in water at least MIN_DEPTH deep,
-// 60 ft or more, mostly a little further out and now and then in towards the 60 ft line. Each whale cycles through
+// A pod of four (cow, calf, two adults) cruises slowly (about 4 knots) between waypoints in water at least MIN_DEPTH deep and
+// clear of reef, inside one round patch of open sea (PATCH) ahead of the launch, so a paraglider meets it within a couple of
+// minutes of taking off. Each whale cycles through
 // cruise (a few metres down) -> rise -> surface (blows, back out) and then usually cruises again; sometimes it sounds
 // (arches and shows its flukes, then goes deep for a while), spy-hops (head straight up) or breaches (the calf most often).
 
-export const MIN_DEPTH = 17.5;          // m: about 57 ft. The pod never goes into shallower water than this.
+export const MIN_DEPTH = 14.5;          // m: about 48 ft, the flat shelf off the launch beach. The pod never goes into shallower water than this.
+export const PATCH = 180;               // m: radius of the patch of sea the pod stays in, every bit of it clear and deep enough
+/** Water depth as the whales see it: land and reef count as no water at all. s = seabedAt(...) */
+export const whaleDepth = (isSea, s) => (isSea && s.reef < 0.3 ? s.depth : 0);
 export const G = 9.81;
 
 export function mulberry32(seed) {
@@ -45,16 +49,15 @@ export function bodyProfile(u) {
 // ---------------------------------------------------------------- where the pod goes
 /**
  * @param depthAt (x, z) -> water depth in metres (0 on land)
- * @param home {x, z} the launch beach; the pod keeps within `radius` of it
+ * @param centre {x, z} the middle of the pod's patch of sea; it keeps within `radius` of it
  */
-export function pickWaypoint(rng, depthAt, home, radius, from) {
+export function pickWaypoint(rng, depthAt, centre, radius, from) {
   for (let k = 0; k < 400; k++) {
-    const a = rng() * Math.PI * 2, d = 600 + Math.sqrt(rng()) * (radius - 600);
-    const x = home.x + Math.cos(a) * d, z = home.z + Math.sin(a) * d;
+    const a = rng() * Math.PI * 2, d = Math.sqrt(rng()) * radius;
+    const x = centre.x + Math.cos(a) * d, z = centre.z + Math.sin(a) * d;
     const dp = depthAt(x, z);
     if (dp < MIN_DEPTH + 0.3 || dp > 70) continue;
-    // sometimes ask for the shallowest water they use (60-80 ft), otherwise anywhere deeper
-    if (k < 300 && rng() < 0.45 && dp > 24) continue;
+    if (from && k < 300 && Math.hypot(x - from.x, z - from.z) < 110) continue;      // somewhere worth swimming to
     if (from && !lineClear(depthAt, from.x, from.z, x, z)) continue;
     return { x, z, depth: dp };
   }
@@ -67,16 +70,21 @@ export function lineClear(depthAt, x0, z0, x1, z1, step = 90) {
   return true;
 }
 
-/** The nearest spot to the beach that is deep enough, so the pod starts where the paraglider can see it. */
-export function findStart(depthAt, home, maxR = 4200, prefer = null) {
-  const ok = (x, z) => depthAt(x, z) >= MIN_DEPTH + 0.3 && lineClear(depthAt, x, z, x + 150, z, 50) && lineClear(depthAt, x, z, x - 150, z, 50);
-  for (const cone of prefer === null ? [Math.PI * 2] : [0.9, Math.PI * 2]) {           // first try straight ahead of the launch, then anywhere
-    for (let r = 300; r <= maxR; r += 60) {
-      for (let k = 0; k < 96; k++) {
-        const a = k / 96 * Math.PI * 2;
+/** The middle of the nearest round patch of sea to the beach that is deep enough all over, so the paraglider can see the pod from the start. */
+export function findPatch(depthAt, home, prefer = null, radius = PATCH, maxR = 4200) {
+  const ok = (x, z) => {
+    for (let dz = -radius; dz <= radius; dz += 20) for (let dx = -radius; dx <= radius; dx += 20) {
+      if (dx * dx + dz * dz <= radius * radius && depthAt(x + dx, z + dz) < MIN_DEPTH) return false;
+    }
+    return true;
+  };
+  for (const cone of prefer === null ? [Math.PI * 2] : [0.6, Math.PI * 2]) {           // first try straight ahead of the launch, then anywhere
+    for (let r = radius + 200; r <= maxR; r += 20) {
+      for (let k = 0; k < 720; k++) {
+        const a = k / 720 * Math.PI * 2;
         if (prefer !== null && Math.abs(wrapPi(a - prefer)) > cone) continue;
         const x = home.x + Math.cos(a) * r, z = home.z + Math.sin(a) * r;
-        if (ok(x, z)) return { x, z };
+        if (depthAt(x, z) >= MIN_DEPTH && ok(x, z)) return { x, z };
       }
     }
   }
@@ -86,11 +94,11 @@ export function findStart(depthAt, home, maxR = 4200, prefer = null) {
 const wrapPi = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
 
 /** @returns a pod simulation. update(dt) advances it; pod.whales holds the current state of each whale; pod.events collects blows / splashes. */
-export function createPod({ seed = 5, depthAt, home, radius = 3600, start = null, prefer = null }) {
+export function createPod({ seed = 5, depthAt, home, radius = PATCH - 60, start = null, prefer = null }) {
   const rng = mulberry32(seed);
-  const s0 = start || findStart(depthAt, home, 4200, prefer) || { x: home.x + 1800, z: home.z };
+  const s0 = start || findPatch(depthAt, home, prefer) || { x: home.x + 1800, z: home.z };
   const pod = { x: s0.x, z: s0.z, h: Math.atan2(1, 0) + rng() * 0.5, v: 1.8, wp: null, pause: 0, t: 0, events: [], whales: [], stats: { blows: 0, flukes: 0, breaches: 0, spyhops: 0 } };
-  pod.wp = pickWaypoint(rng, depthAt, home, radius, pod) || { x: pod.x, z: pod.z };
+  pod.wp = pickWaypoint(rng, depthAt, s0, radius, pod) || { x: pod.x, z: pod.z };
   const fwd = (h) => [Math.sin(h), Math.cos(h)], rgt = (h) => [-Math.cos(h), Math.sin(h)];
 
   for (const m of POD) {
@@ -235,32 +243,19 @@ export function createPod({ seed = 5, depthAt, home, radius = 3600, start = null
     if (pod.pause > 0) { pod.pause -= dt; pod.v += (0.7 - pod.v) * Math.min(1, dt * 0.4); }
     else {
       const dx = pod.wp.x - pod.x, dz = pod.wp.z - pod.z;
-      if (Math.hypot(dx, dz) < 120) {
-        pod.pause = 40 + rng() * 90;
-        const nw = pickWaypoint(rng, depthAt, home, radius, pod);
+      if (Math.hypot(dx, dz) < 50) {
+        pod.pause = 20 + rng() * 40;                    // rest a while, drifting on
+        const nw = pickWaypoint(rng, depthAt, s0, radius, pod);
         if (nw) pod.wp = nw;
       } else {
-        let want = Math.atan2(dx, dz);
-        // keep out of shallow water: look 240 m ahead along each candidate heading and take the closest one to the wanted heading that is clear
-        let best = null;
-        for (let k = 0; k < 17 && best === null; k++) {
-          for (const sgn of (k === 0 ? [0] : [1, -1])) {
-            const a = wrapPi(want + sgn * k * 0.3927), sa = Math.sin(a), ca = Math.cos(a);
-            const ok = [70, 140, 240].every((d) => [-24, 0, 24].every((l) => depthAt(pod.x + sa * d - ca * l, pod.z + ca * d + sa * l) >= MIN_DEPTH - 0.3));      // the whales spread 20 m to each side
-            if (ok) { best = a; break; }
-          }
-        }
-        if (best === null) { pod.v += (0.3 - pod.v) * Math.min(1, dt * 0.5); }
-        else {
-          const dh = wrapPi(best - pod.h);
-          pod.h += Math.max(-0.07 * dt, Math.min(0.07 * dt, dh * 0.5 * dt));
-          pod.v += (2.1 - pod.v) * Math.min(1, dt * 0.3);
-        }
+        const dh = wrapPi(Math.atan2(dx, dz) - pod.h);     // the patch is round and clear, so a straight line is always safe
+        pod.h += Math.max(-0.07 * dt, Math.min(0.07 * dt, dh * 0.5 * dt));
+        pod.v += (2.1 - pod.v) * Math.min(1, dt * 0.3);
       }
     }
     {
       const nx = pod.x + Math.sin(pod.h) * pod.v * dt, nz = pod.z + Math.cos(pod.h) * pod.v * dt;
-      if (depthAt(nx, nz) >= MIN_DEPTH - 0.3) { pod.x = nx; pod.z = nz; } else { pod.v = 0.2; pod.pause = Math.max(pod.pause, 5); }
+      if (depthAt(nx, nz) >= MIN_DEPTH - 0.3) { pod.x = nx; pod.z = nz; } else { pod.v = 0.2; pod.pause = 0; pod.wp = { x: s0.x, z: s0.z }; }      // should not happen inside the patch: turn for its middle
     }
     for (const w of pod.whales) stepWhale(w, dt);
   };

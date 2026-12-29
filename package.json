@@ -1,10 +1,10 @@
 {
   "name": "bermuda-skies",
   "version": "1.0.0",
-  "description": "Browser-based 3D flight sim over a stylized Bermuda: Alpha Jet, BAC Lightning, ultralight and powered paraglider",
+  "description": "Browser-based 3D flight sim over a stylized Bermuda: Alpha Jet, BAC Lightning, ultralight, powered paraglider, Grumman Goose and Boeing 314 Clipper",
   "main": "index.js",
   "scripts": {
-    "test": "node test/flight.test.mjs && node test/lightning.test.mjs && node test/light.test.mjs && node test/aerobatics.test.mjs && node test/map.test.mjs && node test/water.test.mjs && node test/detail.test.mjs && node test/moored.test.mjs && node test/houses.test.mjs && node test/whales.test.mjs && node test/traffic.test.mjs && node test/seaplane.test.mjs && node test/wake.test.mjs && node test/shore.test.mjs && node test/adaptive.test.mjs",
+    "test": "node test/flight.test.mjs && node test/lightning.test.mjs && node test/light.test.mjs && node test/aerobatics.test.mjs && node test/map.test.mjs && node test/water.test.mjs && node test/detail.test.mjs && node test/moored.test.mjs && node test/houses.test.mjs && node test/whales.test.mjs && node test/traffic.test.mjs && node test/seaplane.test.mjs && node test/wake.test.mjs && node test/shore.test.mjs && node test/adaptive.test.mjs && node test/landmarks.test.mjs && node test/beaches.test.mjs && node test/rocks.test.mjs && node test/natives.test.mjs",
     "start": "node server.js",
     "bake": "node tools/bake.mjs"
   },

@@ -15,6 +15,8 @@
 import * as THREE from 'three';
 import { CLS } from './world.js';
 import { meshHeight } from './terrain.js';
+import { bridgeAt } from './bridges-plan.js';
+import { inTown } from './traffic-plan.js';
 
 // ---- style per road kind (see ROAD_KIND in tools/bake-lib.mjs) ------------------------------------------
 //  0 primary · 1 secondary · 2 tertiary · 3 unclassified · 4 residential · 5 service · 6 track / unpaved
@@ -153,7 +155,7 @@ export function buildRoads(scene, w) {
   const bridgeAcc = new Acc();            // fascia + parapets (normals computed, double sided)
   const piers = [];                       // [x, z, yTop, rotY, widthAcross]
   const lamps = [];                       // [x, y, z, faceRotY]
-  const net = [];                         // main-road centre lines for the traffic (kinds 0-1: primary and secondary), airside stretches cut out
+  const net = [];                         // centre lines for the traffic (kinds 0-1: primary and secondary, and Hamilton's streets), airside stretches cut out
   let stats = { ways: 0, km: 0, dashes: 0, bridges: 0, lamps: 0, skippedAirside: 0, net: 0 };
 
   let wayNo = 0;
@@ -236,10 +238,25 @@ export function buildRoads(scene, w) {
         for (let k = i; k <= j; k++) {
           const f = (k - i + 1) / (j - i + 2);
           deck[k] = Math.max(ha + (hb - ha) * f + arch * Math.sin(Math.PI * f), 1.2);
+          // a road that only clips the water's edge still has a bank on one side: the deck stands on it instead of cutting into it
+          for (const e of [-hw - kw, -hw, hw, hw + kw]) {
+            const ex = X[k] + MX[k] * e, ez = Z[k] + MZ[k] * e;
+            if (w.classAt(ex, ez) !== CLS.SEA) deck[k] = Math.max(deck[k], meshHeight(ex, ez));
+          }
         }
         runs.push([i, j]);
         i = j + 1;
       }
+    }
+    // the bridges modelled in Blender (js/landmarks.js): the road lies on their deck, and they bring their own walls and piers
+    const modelled = new Uint8Array(m);
+    for (let i = 0; i < m; i++) {
+      const b = kind <= 2 && bridgeAt(X[i], Z[i], 0.6);
+      if (!b) continue;
+      const on = (k) => k >= 0 && k < m && bridgeAt(X[k], Z[k], 0.6);
+      if (!on(i - 1) && !on(i + 1)) continue;                      // only touches the end of it
+      deck ||= new Float64Array(m).fill(NaN);
+      deck[i] = b.y; modelled[i] = 1;
     }
     const isDeck = (i) => deck !== null && !Number.isNaN(deck[i]);
 
@@ -267,8 +284,22 @@ export function buildRoads(scene, w) {
       }
     }
 
-    // ---- traffic network: the main roads only (South Road, Middle Road, North Shore Road ...), not the side streets ----
-    if (kind <= 1 && paved) {
+    // between two samples the road is straight but the ground may bulge: lift both ends until the bulge is covered (it used to
+    // poke through the asphalt on steep banks)
+    for (let i = 0; i + 1 < m; i++) {
+      if (isDeck(i) || isDeck(i + 1) || (skip[i] && skip[i + 1])) continue;
+      let up = 0;
+      for (const f of [0.25, 0.5, 0.75]) for (const e of [-hw, 0, hw]) {
+        const ex = X[i] + (X[i + 1] - X[i]) * f + (MX[i] + (MX[i + 1] - MX[i]) * f) * e, ez = Z[i] + (Z[i + 1] - Z[i]) * f + (MZ[i] + (MZ[i + 1] - MZ[i]) * f) * e;
+        if (w.classAt(ex, ez) === CLS.SEA) continue;
+        const u = 0.5 + e / (2 * hw), yr = yR[i] + (yR[i + 1] - yR[i]) * f, yl = yL[i] + (yL[i + 1] - yL[i]) * f;
+        up = Math.max(up, meshHeight(ex, ez) + 0.03 - (yr + (yl - yr) * u));
+      }
+      if (up > 0) for (const k of [i, i + 1]) { yL[k] += up; yR[k] += up; yLk[k] += up; yRk[k] += up; dk[k] += up; }
+    }
+
+    // ---- traffic network: the main roads (South Road, Middle Road, North Shore Road ...), and in Hamilton the streets too ----
+    if (paved && (kind <= 1 || (kind <= 4 && inTown(X[m >> 1], Z[m >> 1])))) {
       for (let i0 = 0; i0 < m;) {
         if (skip[i0]) { i0++; continue; }
         let i1 = i0; while (i1 + 1 < m && !skip[i1 + 1]) i1++;
@@ -373,6 +404,7 @@ export function buildRoads(scene, w) {
     for (const [r0, r1] of runs) {
       if (S[r1] - S[r0] < 6) continue;
       stats.bridges++;
+      if (modelled[(r0 + r1) >> 1]) continue;
       const fascia = C(0xa9aaa7), rail = C(0xe6e3dc);
       const lo = Math.max(0, r0 - 1), hi = Math.min(m - 1, r1 + 1);
       for (let i = lo; i < hi; i++) {
@@ -482,7 +514,7 @@ export function buildRoads(scene, w) {
   return {
     active: true,
     stats,
-    net,
+    net, lamps,
     update(cam) {
       const r = ROAD_DRAW_RANGE + 710;
       for (const t of tiles) {

@@ -5,8 +5,8 @@
   "scripts": {
     "stage": "node stage.mjs",
     "win-x64": "node stage.mjs && electron-builder --win portable --x64",
-    "win-arm64": "electron-builder --win portable --arm64",
-    "mac-arm64": "electron-builder --mac zip --arm64"
+    "win-arm64": "node stage.mjs && electron-builder --win portable --arm64",
+    "mac-arm64": "node stage.mjs && electron-builder --mac zip --arm64"
   },
   "build": {
     "appId": "bm.bermudaskies.game",

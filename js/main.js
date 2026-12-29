@@ -1,6 +1,6 @@
 // Bermuda Skies — main game loop.
 //
-// Three aircraft (js/aircraft.js) — the Alpha Jet, an ultralight and a powered paraglider — all
+// Six aircraft (js/aircraft.js) — Alpha Jet, Lightning, ultralight, powered paraglider, Goose and Clipper — all
 // flown by one 6-DoF flight model (js/flightModel.js) with their own airframes (js/airframes.js).
 // The keyboard drives a "keyboard joystick" (js/controls.js) that moves smoothly and springs back;
 // trim, ASSIST and the autopilot are separate keys. Each aircraft's model + 3D visual is built the
@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { height as terrainHeight, buildTerrainMesh, makeBlobShadow, setWorld } from './terrain.js';
 import { loadWorldBrowser } from './world.js';
 import { buildScenery } from './scenery.js';
+import { rocks } from './shore-solid.js';
 import { HUD, GaugePanel } from './hud.js';
 import { AudioSys } from './audio.js';
 import { Input } from './input.js';
@@ -328,8 +329,9 @@ function updateBlobShadow(x, y, z, hidden) {
   if (hidden) { blobShadow.visible = false; return; }
   const sh = craft.def.shadow;
   const gH = craft.def.groundHeight(x, z);
-  const overWater = gH < 0;
-  const shadowY = overWater ? 0.35 : gH + 0.3;
+  const rock = rocks.top(x, z), onRock = rock > Math.max(gH, 0) && rock < y;      // over a crag the shadow lies on the crag
+  const overWater = gH < 0 && !onRock;
+  const shadowY = onRock ? rock + 0.3 : overWater ? 0.35 : gH + 0.3;
   const hAbove = Math.max(0, y - shadowY);
   const altFade = clamp(1.15 - hAbove / 420, 0, 1);       // fades out by ~460 m AGL
   const waterFade = overWater ? clamp(1 + gH / 25, 0, 1) : 1; // fades out over deep water
@@ -627,7 +629,7 @@ function update(dt) {
         camera.position.copy(tmpPos).addScaledVector(tmpU, cam.rear.up).addScaledVector(tmpF, cam.rear.fwd);
         tmpQ.set(s2.q.x, s2.q.y, s2.q.z, s2.q.w).multiply(qTurnAround);
       } else {
-        camera.position.copy(tmpPos).addScaledVector(tmpU, cam.eye.up).addScaledVector(tmpF, cam.eye.fwd);
+        camera.position.copy(tmpPos).addScaledVector(tmpU, cam.eye.up).addScaledVector(tmpF, cam.eye.fwd).addScaledVector(tmpR, cam.eye.right || 0);   // right: negative = the captain's seat, on the left
         tmpQ.set(s2.q.x, s2.q.y, s2.q.z, s2.q.w);
       }
       camera.quaternion.copy(tmpQ);
@@ -719,7 +721,7 @@ function update(dt) {
     const speedKt = (def.airframe.atmosphere ? s2.eas : s2.speed) * 1.94384;      // indicated (equivalent) airspeed on the altitude airframes
     const altFt = s2.pos.y * 3.28084;
     const gH = def.groundHeight(s2.vpos.x, s2.vpos.z);
-    const aglFt = (s2.vpos.y - def.gearH - Math.max(gH, 0)) * 3.28084;
+    const aglFt = (s2.vpos.y - def.gearH - Math.max(gH, 0, rocks.top(s2.vpos.x, s2.vpos.z))) * 3.28084;
     const vsiFpm = s2.vsi * 196.85;
     const overWater = gH < 0.3 && s2.vpos.y < (def.kind === 'jet' ? 400 : 150);
     // ground-proximity: < ~7 s to impact, or very low and sinking, gear up
@@ -751,6 +753,7 @@ function update(dt) {
       trim: s2.trim, assist: s2.assist && !autopilot, overlay: hudOverlay[def.id] ?? !def.hud.classic,
       wing: def.kind === 'ppg' ? { brakeL: s2.brakeL, brakeR: s2.brakeR, bar: s2.speedBar, collapse: s2.collapse, collapseL: s2.collapseL, collapseR: s2.collapseR, lineG: s2.lineG } : null,
       label: def.label,
+      sight: vis.sight || null, turnRate: qRotate(s2.q, s2.omega), omega: s2.omega, fuelFrac: s2.fuelFrac,
     }, dt);
 
     // turn rate (rad/s about the vertical, + = left) and the slip ball, for the turn coordinator
@@ -762,6 +765,13 @@ function update(dt) {
       gaugeT = 0;
       craft.gaugePanel.update({ speedKt, altFt, heading, pitchDeg, rollDeg, vsiFpm, mach: s2.mach, ab: s2.ab, throttle: s2.throttle, turn: turnRate, slip: slipBall });
       vis.gaugeTexture.needsUpdate = true;
+    }
+
+    if (view === 'cockpit' && vis.paintGauges && gaugeT >= 1 / 30) {       // the Blender-built cockpits (js/cabin.js): only dials that moved are repainted
+      gaugeT = 0;
+      vis.paintGauges({ t, speedKt, altFt, heading, pitchDeg, rollDeg, vsiFpm, mach: s2.mach, ab: s2.ab, throttle: s2.throttle, turn: turnRate, slip: slipBall, gLoad: s2.gLoad, aoaDeg: s2.aoa * 180 / Math.PI,
+        fuelFrac: s2.fuelFrac, gear: gearAnim, flap: s2.flapExt || 0, dead: s2.crashed, eng: craft.gaugePanel.eng, x: s2.vpos.x, z: s2.vpos.z, trueHeading: heading - MAG_VAR_W, airbrake: s2.airbrake,
+        homeBrg: Math.atan2(craft.starts.ground.x - s2.vpos.x, s2.vpos.z - craft.starts.ground.z) * 180 / Math.PI + MAG_VAR_W });
     }
 
     const viewName = view === 'cockpit' && def.kind === 'ppg' ? 'PILOT' : VIEW_NAMES[view];

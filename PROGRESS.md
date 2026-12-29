@@ -1050,3 +1050,179 @@ Alex supplied a three-view of the BAC Lightning: "Fix that one too."
 - **Unchanged:** flight model and ground contacts. The visible nose wheel now sits about 1.4 m aft of the physics nose contact; the intake/pitot tip is also aft of the `noseCone` crash point. Left as is.
 - **Verified:** `npm test` 15 suites pass; cockpit view checked in the game (headless software render).
 - **Limits:** not seen on a real GPU. Windows/Mac builds NOT rebuilt.
+
+## Session 30 - cleanup and bug fixes (Claude, 2026-12-24)
+Alex: "Clean up the project folder, double check for bugs", then "Fix it all." Folder is now `Dropbox/Apps/Bermuda Skies`.
+- **Fixed:** the desktop wrapper no longer swallows F5 (chase view); `win-arm64` and `mac-arm64` now run `stage.mjs` first; `server.js` listens on 127.0.0.1 only.
+- **Removed:** `desktop/_to_delete/`, `Claude outputs/`, `_claude_transfer_src.tgz`, all `_backup_before_*`, `backup-before-real-map/`, `_wip_flight_model/`, `js/scenery-1.js`, `js/lightModel.js`, throwaway `test/_*` scripts. Kept `test/_flaps_accel.mjs`, `_flaps_takeoff.mjs`, `_pilot.mjs` (the seaplane tests import them). Older entries that mention removed folders: they are in git history.
+- **Added:** `.gitignore`. README, package.json description and main.js header updated to six aircraft and the current views.
+- **Verified:** `npm test` 405 pass. Browser smoke test run afterwards: 73 checks ok, 0 console errors. Desktop builds NOT rebuilt, so the F5 fix is not in the current apps.
+- Opening index.html directly (file://) shows the menu but cannot start: the browser blocks the module scripts. Use `npm start` and http://localhost:8123.
+- **Open:** commit "Updated 3d models" (2b3d27f) contains `Builds/` and the old exe; files over 100 MB will be rejected by GitHub. It needs those removed from the commit before pushing.
+- Added `Start Bermuda Skies.command` (double-click starter). Tried in a Linux shell with a stand-in for `open`; not yet double-clicked on the Mac.
+- The starter opened another program (probably already on port 8123). It now picks a free port and uses 127.0.0.1.
+- **Mac app 1.0.3 built** from today's code into `Builds/` (zip + .app). Packaged game booted in Linux Electron: six aircraft fly, F5 works, 0 errors. Not yet opened on the Mac. Alex: package a Mac app each time he asks (steps in `desktop/README.md`). Windows exes not rebuilt.
+
+## Session 31 - Lightning control surfaces match the real aircraft (Claude, 2026-12-26)
+Alex: "it seems to not fly as well - did the visual model affect the flight model?", then "Restore the visual movement - copy the real Lightning control surfaces if you can."
+- **Finding:** the Session 29 model did not change the flight model: a take-off and 100 random flights give identical results on the code before and after it. But the tailplane's trailing edge moved 19 cm at full stick (45 cm on the older model), because its hinge was too far aft, so she looked less responsive.
+- **Source:** BAC Aircraft Service School course notes "Lightning Airframe (B)", section 8 (scottbouch.com/rtfm), table "Control surface ranges of movement, Mk. 3 - 6": ailerons 19 deg each way, rudder 21.5 deg each way, flaps 50 deg, tailplane +3 deg 15' to -22 deg 22', rigging position -8 deg 56'. The aileron and flap areas of the model were already within 8% and 3% of the real ones ("Airframe (A)" leading particulars, F.53), so their shapes and hinge lines are unchanged.
+- **Changed:** `js/lightning.js` (`setSurfaces` uses those angles; stick central = rigging position, so the tailplane rests about 9 deg leading edge down), `tools/blender/lightning.py` (tailplane hinge moved from z 7.55 to 6.775, half the exposed root chord, read off a sketch in the notes, so approximate) and the regenerated `js/models/lightning.js` and `lightning.blend`.
+- **Result at full stick, from centre:** tailplane trailing edge 44 cm up / 42 cm down (was 19), flaps 50 deg (was 29), ailerons 19 deg (was 17, a small change: the older model's ailerons were oversized), rudder 21.5 deg (was 23).
+- **Unchanged:** flight model (re-checked, identical), wheel contacts, cockpit.
+- **Verified:** `npm test` 15 suites pass; browser smoke test 73 checks ok, 0 errors; before / after close-ups in the game on the M2 Max.
+- **Open:** the nose wheel is still drawn 1.4 m aft of its physics contact. Mac and Windows builds NOT rebuilt.
+
+## Session 32 - Lightning airbrake doors (Claude, 2026-12-26)
+Alex said yes to adding the real Lightning's two airbrake doors.
+- **Added:** a curved door high on each side of the rear fuselage, hinged at the front edge, opening 50 deg, with a dark bay and a jack behind it. B in flight opens and shuts them (0.9 s each way, my estimate); on the ground B is still the wheel brakes and the doors stay shut.
+- **Source:** the same BAC course notes: "Airframe (B)" section 8 (travel, hinge) and the side view in "Airframe (A)" (position, size: about 0.7 x 0.5 m). Placed about 0.15 m lower than drawn, because the model's fuselage top dips there.
+- **Changed:** `tools/blender/lightning.py` (nodes `airbrakeL` / `airbrakeR`) and the regenerated model, `js/lightning.js` (`setAirbrake`), `js/aircraft.js` (`wrapJet` passes the airbrake state on; the Alpha Jet has no doors and is unaffected).
+- **Unchanged:** flight model. The airbrake drag was already there and still comes on at once, a moment before the doors finish opening.
+- **Verified:** `npm test` 15 suites pass; smoke test 73 checks ok, 0 errors; B key checked in the game (0, then 50, then 0 deg). Mac and Windows builds NOT rebuilt.
+
+## Session 33 - lighthouses, hotels and landmarks rebuilt in Blender (Claude, 2026-12-26)
+Alex: "Use Blender to make the lighthouses and key buildings like the Princess Hotels look more realistic while keeping our cartoon style"
+- **Built (eight):** Gibbs Hill Lighthouse, St David's Lighthouse, Hamilton Princess, Southampton Princess, and four picked as easy to recognise from the air: City Hall, Sessions House, the Cathedral (Hamilton), Fort St Catherine (St George's).
+- **Was wrong:** Gibbs Hill was a yellow house-like box with a red cylinder on top; the Hamilton Princess was one large flat-roofed box.
+- **How:** plans from the OpenStreetMap footprints, looks and heights from photos (Wikimedia Commons, Royal Gazette, City of Hamilton). `tools/blender/landmarks.py` (with the new building helpers in `arch.py`) writes `js/models/landmarks.js` and `landmarks.blend`. Same toon shading and ink outlines as the aircraft.
+- **In the game:** `js/landmarks.js` places them, removes the map boxes they replace, levels the ground under them and keeps trees and masts off. `js/terrain.js` and `js/scenery.js` call it. Outlines and small parts (railings, glazing bars) switch off with distance.
+- **Cost:** 99 k triangles for all eight. Frame time on the M2 Max at 1440 x 900, with / without them: Gibbs 4.83 / 4.70 ms, Hamilton Princess 4.39 / 4.35, Southampton 5.36 / 5.20, City Hall 4.33 / 4.27.
+- **Verified:** `npm test` now 16 suites (new `test/landmarks.test.mjs`), all pass. Smoke test ok, 0 console errors (run just before a last small ground change at the Hamilton Princess quay; landmark and map tests and the views were re-run after it). Seen in the game at fixed distances: Gibbs 3 km, 1.5 km, 570 m and 50 m; Hamilton Princess 2 km, 660 m, 150 m and 75 m; Southampton 2 km and 170 m; the other five close up only. Not watched as one continuous flight.
+- **Limits:** simplified from photos, not surveyed; sides no photo showed are guesses. Southampton Princess is shown as it was before its renovation. Mac and Windows builds NOT rebuilt.
+
+## Session 34 - no palms on the beaches (Claude, 2026-12-26)
+Alex: "Remove the palm trees on the beach, Bermuda doesn't have them."
+- **Changed:** `js/scenery.js` (`buildTrees`): no palms are placed on beach ground, and garden palms keep at least 30 m from the sand (`PALM_BEACH_GAP`). It follows the map's beach class, so reshaped beaches stay clear too.
+- **Result:** 1,001 palms gone (17,347 to 16,346); a count of every palm finds none on or within 30 m of a beach. The other 353,502 trees are unchanged.
+- **Left alone:** the 16,346 garden palms inland.
+- **Verified:** `npm test` 16 suites pass; smoke test 73 checks ok, 0 console errors; before / after views in the game at the paraglider's beach start. Mac and Windows builds NOT rebuilt.
+
+## Session 35 - south shore beaches and rocks rebuilt in Blender (Claude, 2026-12-26)
+Alex: "Use Blender to rework the beaches and south shore capturing the essence of the pink sand and dramatic grey rocks. Beaches should be recognisable like elbow beach and church bay. Keep the cartoon style"
+- **Shaped by hand (six):** Church Bay (small crescent between jagged spurs, boulders, wooden stairs, boiler reefs), Elbow Beach (long open sweep, navy umbrellas, few rocks), Horseshoe Bay, Chaplin Bay / Stonehole, Jobson's Cove, Warwick Long Bay (big undercut rock at the west end). The rest of the south shore is filled in by rule from the map.
+- **Built:** `tools/blender/shore.py` writes `js/models/shore.js` and `shore.blend`: tilted, wave-cut grey crags, cliffs, boulders, boiler reefs, scrub, stairs, umbrellas; three levels of detail each. `js/shore-plan.js` decides what goes where (pure, tested), `js/shore.js` draws it with foam and sunken reefs, `js/beach-sand.js` paints the pink sand with a crisp edge.
+- **Also changed:** `js/world.js` (`shoreHeight`: ground rises more steeply behind south shore cliffs and from the back of the sand; physics uses it too), `js/terrain.js` (greyer rock ground), `js/water.js` (less whitewater, breakers taper instead of ending in a cut edge), `js/roads.js` (roads no longer sink into steep banks: 16 sampled points were buried before this session, now 0).
+- **Cost:** rocks, foam and reefs add 0 to 0.6 ms a frame (six views, 1280 x 720, M2 Max, switched on and off in the same run). The sand and water shader changes are not in that figure. About 0.35 s more at load.
+- **Verified:** 17 test files pass (new `test/beaches.test.mjs`, added to `npm test`); browser smoke test ok, 0 console errors. Looks compared with photos; Church Bay seen in the game at 3 km, 1.5 km, 600, 200 and 50 m, Elbow Beach at 3 km, 1.5 km, 600, 200 and 60 m. Not watched as one continuous flight.
+- **Limits:** rocks, stairs and umbrellas had no collision (added in Session 37). Shapes and positions come from the map and photos, not a survey. Mac and Windows builds NOT rebuilt.
+
+## Session 36 - Bermuda palmettos and Bermuda cedars (Claude, 2026-12-26)
+Alex: "Turn the existing coconut palms into Bermuda palmettos. Also add Bermuda cedars among existing trees."
+- **Palmettos:** all 16,186 remaining palms are now palmettos: stout grey trunk, round crown of pleated fan leaves, trunks about 2.5 to 6 m. Same places as before; the beaches stay clear.
+- **Cedars:** 38,300 added, none of the other trees taken out: 40% young (narrow cone), 60% old (forked trunk, uneven layered crown), dark blue-green. Most in woodland and scrub, fewer in gardens, a few on golf courses and fields (`CEDAR_P` in `js/scenery.js` sets how many). They keep off beaches, water, roads, houses and the airfield.
+- **How:** new `js/natives.js` (shapes and drawing, a detailed model within 350 m and a light one beyond); `js/scenery.js` picks the spots. Sizes and shapes from published descriptions (palmetto to 7 m, trunk 20 to 35 cm; cedar to 15 m, conical when young, later broad), simplified for the cartoon style.
+- **Not true to life:** the real cedar is rare since the 1940s blight killed about 95% or more. The number here is a choice for looks.
+- **Cost:** 0.1 to 0.4 ms a frame on the M2 Max at 1440 x 900 (the new trees switched off and on in six views).
+- **Verified:** all 18 test suites pass (new `test/natives.test.mjs`, added to `npm test`); smoke test 73 checks ok, 0 console errors; seen in the game close up, over gardens and woods and from the air. Mac and Windows builds NOT rebuilt.
+
+## Session 37 - solid rocks on the south shore (Claude, 2026-12-26)
+Alex: "I would prefer the user not be able to fly straight through the rocks because that kind of impacts the paragliding experience and landing challenge"
+- **Now:** the crags, cliffs, boulders, boiler reefs, stairs, deck and umbrellas are solid for all six aircraft. Hitting one at speed is a crash (CRASHED - ROCKS, or BEACH for stairs and umbrellas). A gentle paraglider touchdown on a flat top holds. Walking into a crag stops you. Brushing one with the paraglider's wing folds that part of the wing and swings you. The low scrub stays soft.
+- **How:** new `js/shore-solid.js` turns each Blender piece into a map of its top and underside every 25 cm, placed exactly where the piece is drawn. `js/flightModel.js` tests the contact points plus points along the wing, fuselage and pilot (option `solids`; without it nothing changes). `js/shore.js` fills it, `js/aircraft.js` passes it on, `js/main.js` puts the shadow and the height readout on the rock.
+- **Verified:** new `test/rocks.test.mjs` (28 checks, in `npm test`); all 19 test files pass; smoke test ok, 0 console errors. In the game: flown into a Church Bay crag (crash) and landed at Horseshoe Bay. 40 scripted paraglider landings on each of the six beaches, with and without solid rocks: 10 of 240 now end on a rock, stairs or umbrella. The script flares crudely, so its other hard landings happen either way. The beach launch is unchanged.
+- **Cost:** about 0.07 ms a frame close to the rocks.
+- **Limits:** trees, houses and landmarks are still not solid. The chase camera can pass through a rock. Mac and Windows builds NOT rebuilt.
+
+## Session 38 - aircraft models reworked in Blender (Claude, 2026-12-26)
+Alex: "Use Blender to rework the aircraft models, especially the paraglider, while keeping the cartoon style"
+- **Paraglider (new model):** 30-cell wing with intakes and a longtail bird, risers and lines that fork like real ones, brake fans along the trailing edge, a pilot with jointed arms and legs, harness, reserve, and a paramotor with hoop, net, engine and tank. From the pilot's eyes you now see both hands on the toggles; they come down as you brake.
+- **Alpha Jet (new model):** the engines now run along the fuselage sides and end ahead of the tail, as on the real aircraft; two crew, new paint. The exhaust effect in `js/fx.js` moved with them.
+- **Ultralight (new model):** ribbed fabric wing, open pod, engine with exhaust, sprung gear. Registration VP-BUL is made up.
+- **Lightning, Goose, Clipper (same shapes, more detail):** Lightning pilot and ejection seat, cable ducts, refuelling probe, gun ports, serial, nose bars. Goose and Clipper finned engines, exhausts, panel lines, window glints; Goose de-icing boots and longtail badge; Clipper flag, airline name, loop aerial. Paint on all three now shades like the skin (the Goose's teal and red were too dark).
+- **How:** `tools/blender/paraglider.py`, `alphajet.py`, `ultralight.py` (new), with shared `shapes.py` and `people.py`; `lightning.py`, `goose.py`, `clipper.py`, `hull.py`, `parts.py` extended. `js/paraglider.js`, `js/jet.js`, `js/ultralight.js` load the models and keep their cockpits; `js/look.js` accepts a separate outline shape.
+- **Unchanged:** flight model, wheel contacts, surface angles, Lightning airbrakes. Paraglider wing deflection is the same; outside views show more hand travel (42 cm, was 30), the pilot view about the same (28 cm).
+- **Verified:** `npm test` 19 files pass. All 73 smoke checks ok, 0 console errors, on a copy of the smoke test run on the Mac's GPU with two take-off height limits lowered (90 to 60 ft, 50 to 20 ft): on the GPU the Lightning limit also fails with the old models. The unmodified test was only run part-way (slow software rendering). All six seen in the game from the chase and cockpit views.
+- **Cost:** 15 to 100 k more triangles in a 3.4 to 4.6 million triangle scene. Frame time at 1440 x 900 on the M2 Max, three runs each way: about 10 to 12 ms before and after; the differences were inside the run-to-run scatter (1 to 3 ms).
+- **Limits:** built from published descriptions and existing proportions, not measured drawings (except the Lightning). Mac and Windows builds NOT rebuilt.
+
+## Session 39 - cockpits rebuilt in Blender, the Lightning gets its real gunsight (Claude, 2026-12-26)
+Alex: "Use Blender to rework the cockpits and make them more like the real thing while keeping the cartoon style. Pay special attention to the HUD on the Lightning."
+- **Lightning F1 view:** the modern green HUD is replaced by the F.6's own Light Fighter Sight (from RAF manual AP 101B-1003, hosted on scottbouch.com): an amber pipper in three broken circles (8.25, 17.5, 35 mils) with wing lines, on a notched reflector glass. It lags in turns like the real gyro sight (up to 12 degrees). The round spot lights when the ground along the sightline is in the missile range gate (3,000 to 6,000 ft low down, 5,000 to 10,000 ft above 15,000 ft). "A" (missile acquired) never lights: no missiles in the game.
+- **Chosen for playability:** the sight is drawn 3 times real size. The real one shows no speed, height or heading, so small helper numbers sit beside the glass: Y hides them, D thins them. F2 keeps the full green HUD, with the sight's mark at its centre. Amber is inferred from the lamp-lit sight, not documented.
+- **Lightning cockpit:** flat-topped windscreen arch, black coaming, strip speed display (knots over Mach), height, climb, attitude and navigation dials, hooded radar scope on the right with land echoes from the real terrain, accelerometer, standby compass, engine cluster, vent grille.
+- **Alpha Jet:** blue-grey board in a deep black hood, white canopy arch, combiner glass, twin columns of engine dials. Its green HUD is unchanged. **Goose:** pale arched board with leather piping, two rounded panes, engine dials and levers hung from the roof. **Clipper:** teal board across the bow, four rev counters on top, silver wheels, blue curtains, cream roof. **Ultralight:** moulded pod, six dials, the pilot's knees.
+- **Live now:** every dial moves (the fakes with random needles are gone); radio compass needles on the Alpha Jet and Clipper point back to the start field; sticks, wheels, throttles and the Lightning gear lever follow the controls. The one-line status in these views moved to the top left, clear of the dials.
+- **Paraglider:** left alone; Session 38 had just rebuilt its pilot view.
+- **How:** `tools/blender/cockpits.py` + `cabin.py` -> `js/models/cockpit_*.js`; new `js/cabin.js` (loader) and `js/dialset.js` (dial painters); `js/cockpits.js` rewritten; interiors in `js/lightning.js` and `js/jet.js` replaced; gunsight in `js/hud.js` (`drawGunsight`); hooks in `js/main.js`, `js/aircraft.js`, `js/seaplanes.js`, `js/ultralight.js`. Flight model untouched.
+- **Verified:** `npm test` 19 files pass; each cockpit checked in level flight, in a steep turn and at its start position with 0 console errors. Unmodified smoke test: all 73 checks ok, 0 console errors.
+- **Frame time in F1 (1440 x 900, M2 Max, uncapped, two runs each):** Lightning median 5.0 to 5.2 ms before, 3.9 to 4.1 ms after; Goose 2.9 to 3.2 before, 3.3 after. "Before" was the js folder from before this work, so Session 38's changes are in the difference too.
+- **Limits:** laid out from photographs by eye, not measured; no good reference was found for the ultralight's pod. Mac and Windows builds NOT rebuilt.
+
+## Session 40 - the everyday houses rebuilt in Blender (Claude, 2026-12-26)
+Alex: "Is there a good way to improve the Bermuda generic houses without individually styling them. Keep the cartoon style but make them more real Bermuda essence", then to the five-point plan: "Do them all, you have blender"
+- **Now:** about 21,000 map buildings use 20 Blender models (homes, St George's town houses and gabled cottages, Hamilton shops with verandahs, a shed): close-stepped white roofs, tall flared chimneys, curved gables, push-out blinds, louvred shutters, eyebrows, white corner stones, welcoming arms steps. Only the airport, warehouses, towers and some big Hamilton offices (about 150) keep a flat roof.
+- **Proportions:** made-up map heights are ignored; about two thirds of homes are one storey, the rest mostly two (more on steep ground). Big footprints become several joined wings. Houses face the nearest road, or downhill, and dig into slopes; small basement windows show where the ground falls away.
+- **Gardens:** about 29,000 pieces: white walls, gate posts, about 200 moongates, flowering hedges, water tanks. Each piece is checked against drawn roads, beaches, water, the airfield, quays and other houses.
+- **By area:** `zoneAt()` in `js/houses-plan.js` marks old St George's and central Hamilton; each has its own models and wall colours.
+- **How:** `tools/blender/houses.py` -> `js/models/houses.js`; `js/houses-plan.js` (choice), `js/houses.js` (placing, colours), `js/house-models.js` (geometry, paint, instancing), `js/gardens-plan.js`, `js/gardens.js`, `js/blocks.js` (the old flat-roof code). Four levels of detail; small parts fade into the wall colour before they vanish.
+- **Cost:** 0 to 0.6 ms more a frame than the old houses in nine views (1280 x 720, M2 Max, old and new run in turn). Model file 2.7 MB.
+- **Verified:** `test/houses.test.mjs` rewritten (25 checks); all 19 test files pass; smoke test ok, 0 console errors; seen from 60 to 800 m, in the suburbs, St George's and Hamilton.
+- **Limits:** the map has footprints but few heights, so storeys, colours and gardens are invented, not surveyed. Houses, garden walls and trees are still not solid. Mac and Windows builds NOT rebuilt.
+
+## Session 41 - Goose and Clipper flown from the left seat (Claude, 2026-12-26)
+Alex: "The 2 seater aircraft have the pilot view right in the middle of the windscreen. That's not right."
+- **View:** the pilot's eye now sits in the captain's seat: 0.46 m left of centre in the Goose, 0.60 m in the Clipper. New optional `camera.eye.right` in `js/aircraft.js` (negative = left), used in `js/main.js` for F1 and F2.
+- **Unchanged:** the Alpha Jet's two seats are one behind the other, so its view stays on the centre line; Lightning, ultralight and paraglider have one pilot.
+- **Goose:** flight dials and wheel straight ahead, radio, wheels lamp and engine dials to the right, three dials for the co-pilot.
+- **Clipper:** six flight dials for each pilot, the engine dials between them (one column per engine), clock and radio compass on the left; curtains drawn back along the side windows; wheels lower and more open so they do not cover the dials.
+- **Verified:** `npm test` 19 files pass; smoke test all 73 checks ok, 0 console errors; seen level, in a steep turn and on the water. F1 frame time (1440 x 900, M2 Max, uncapped) median 2.9 ms in both; the Goose was 3.3 earlier today.
+- **Limits:** seat offsets and dial positions are by eye, not measured. Mac and Windows builds NOT rebuilt.
+
+## Session 42 - airport, Dockyard, cruise ships, bridges in Blender (Claude, 2026-12-26)
+Alex: "What other buildings can we do?  The airport terminals and nato hangar?  Kings wharf, the natioal museum, and cruise ships?", then "We will just do scenery for now"
+- **Airport:** the new terminal (silver roof, leaning blue glass, six boarding bridges), the old pastel terminal with its small control tower, the big 1990s hangar.
+- **Dockyard:** King's Wharf and Heritage Wharf with a cruise ship at each (300 m navy and white, 290 m white with colour ribbons; invented ships, no real line's logo), the Keep's ramparts with the Commissioner's House and storehouses (the National Museum), the Clocktower, the Casemates.
+- **Bridges and St George's:** the Causeway with its little arches, the Swing Bridge, Somerset Bridge (its road had a gap and two floating slabs before), the Unfinished Church. Traffic drives over the new decks.
+- **Moved:** Session 22 had the ship on the inner South Basin shore, the Commissioner's House on the prison site and the Casemates on ordinary sheds. They now stand where the map has them. The plain South Basin quay, tanks and marina stay in `js/dockyard.js`.
+- **Position fix:** hand-placed models used one fixed metres-per-degree of longitude, but the map's changes with latitude (`makeProjection` in `tools/bake-lib.mjs`; use it for anything placed by hand). Error 0 to 12 m east-west. All sites in `js/landmarks.js` corrected, Session 33's too: Hamilton buildings about 4.5 m, St David's lighthouse 3 m.
+- **How:** `tools/blender/airport.py`, `dockyard.py`, `bridges.py` -> `js/models/*.js`; placing, ground and distance layers in `js/landmarks.js`; bridge centre lines and deck heights in `js/bridges-plan.js` (shared by the roads and the Blender script); `w.noRocks` keeps shore crags off wharf, Keep and bridges. Tower and boarding-bridge boxes removed from `js/scenery.js`.
+- **Cost:** 0.1 to 0.4 ms more a frame than with all landmarks hidden, in six views (1440 x 900, M2 Max). New model files 5.9 MB.
+- **Limits:** no close photo of the hangar or usable photo of the Swing Bridge was found, so the hangar's doors and walls and the bridge's ironwork are guesses. The hangar is the map's only hangar, taken to be the former NATO one. Heights are by eye. Not solid, like the other buildings. Mac and Windows builds NOT rebuilt.
+- **Verified:** all 19 test files, the full smoke test (no page errors).
+
+## Session 43 - St George's, Fort Hamilton and the Aquarium in Blender (Claude, 2026-12-26)
+
+- **New:** St Peter's Church (tower with gallery and blue clock, brick stairway, walled churchyard); King's Square (Town Hall, cannons, stocks, ducking stool, paved waterfront); Ordnance Island (quay walls, park, roundabout, statue of Sir George Somers); Fort Hamilton (dry-moat garden, ramparts, six gun pits, timber bridge); the Bermuda Aquarium at Flatts (gabled front, aviary, flamingo and seal pools).
+- **How:** `tools/blender/town.py` -> `js/models/town.js` (44k triangles, 1.9 MB), placed by `js/landmarks.js`. The map does not name the Aquarium; it was found from its published coordinates. Ground is lowered under the quays because the 12.5 m terrain mesh otherwise slopes out through their walls.
+- **Left out:** the Deliverance replica, demolished in real life as beyond repair (Royal Gazette).
+- **Cost:** 0.05 to 0.25 ms more a frame than with all landmarks hidden, in four views (1440 x 900, M2 Max).
+- **Limits:** guesses: everything behind the Aquarium's front, the fort's gun mounts and the moat's exact outer edge. Heights are by eye. Not solid. The other buildings on Ordnance Island and round the square are still the ordinary house models. Mac and Windows builds NOT rebuilt.
+- **Verified:** all 19 test files (landmarks: 14 checks), the full smoke test (no page errors).
+
+## Session 44 - the rocks east of Horseshoe Bay put right (Claude, 2026-12-26)
+Alex: "The south shore beach rocks to the East of Horseshoe is not accurate"
+- **What was wrong:** the map draws one clean strip of sand from Peel Rock to Chaplin Bay, and every sea rock was a ring of separate crags on a square of dark ground. The aerial photo shows coves parted by overgrown headlands, long rocky spurs, and single wave-cut rocks.
+- **Now:** all rocks from Horseshoe Bay's east end to the west end of Warwick Long Bay are set by hand from the aerial photo and OpenStreetMap: Peel Rock's spur and island, a green point parting the first coves from Angle Beach, broken rock along the back of Angle Beach, the string of low rocks in the shallows (wrong: these are boiler reefs, see Session 46), the Chaplin spur, leaning slabs on the sand at Stonehole, the thin finger west of Jobson's Cove, its east wall, and the big stack.
+- **How:** five new shapes in `tools/blender/shore.py` (`isletA`, `isletB`, `isle`, `spine`, `fin`; the old shapes came out identical). `js/shore-plan.js`: `PARK_COVER` corrects the land cover, small sea rocks lose their square of ground, `inPark` keeps the automatic rocks out, `SITES` holds the pieces (new `angleBeach`; `chaplinStonehole`, `jobsonsCove`, `warwickLongBay` redone). `js/seabed.js` still counts the cleared rocks as shelter from the swell (`w.seaRocks`).
+- **Verified:** `test/beaches.test.mjs` (22 checks, 4 new: rocks where the photo has them, open water between, coves parted) and `test/rocks.test.mjs` (32, 3 new shapes solid). Paraglider launch spot at Horseshoe Bay unchanged. Frame time in five views about the same as before.
+- **Limits:** positions read off the aerial to a few metres; heights are by eye; only one close-up photo (Chaplin Bay) was found. Peel Rock Cove, Middle Beach, Wafer Rocks and Hidden Beach are not named on the map, so they are not labelled anywhere. Mac and Windows builds NOT rebuilt.
+
+## Session 45 - buses, scooters and cars in Blender, and much busier roads (Claude, 2026-12-26)
+Alex: "Use Blender to make Bermuda buses and scooters and cars and make a LOT more traffic especially in Hamilton and front street"
+- **Vehicles (new models):** the pink and blue bus (doors on the left, driver on the right, lit route sign), a hatchback and a small SUV, a taxi with a roof sign, a two-seat electric rental, a van, a box truck, scooters with one or two riders, and a parked scooter. Own paint and rider colours for each vehicle, brake lights, a soft shadow on the road.
+- **Traffic:** about 3,950 moving vehicles, was 1,200. Hamilton's streets now have traffic too, not just the main roads; outside Hamilton it is still main roads only (Alex's rule from Session 20). Wanted vehicles per km (`WANT` in `js/traffic-plan.js`, the numbers to change for more or less): Front Street 150, other main roads in town 95, town streets 60, roads near town 46, the rest of the island 25.
+- **Parked rows:** about 4,000 scooters and cars along Hamilton's kerbs, most on Front Street, clear of buildings, roads, lamps and bushes.
+- **Behaviour:** vehicles brake for whatever crosses their path, let others merge, use two lanes on wide one-way streets, and choose emptier roads. Vehicles stuck for 40 s, or on an overfull road, are moved elsewhere, only where the camera cannot see it.
+- **How:** `tools/blender/vehicles.py` -> `js/models/vehicles.js` (0.8 MB, three levels of detail); `js/traffic.js` rewritten; `js/traffic-plan.js` extended; new `js/parked-plan.js`; small hooks in `js/roads.js` (Hamilton's streets, lamp positions) and `js/scenery.js`.
+- **Cost:** 1.4 to 2.1 ms a frame with traffic drawn against hidden (old traffic 0.4 to 0.8), in three views over Hamilton and the island (1440 x 900, M2 Max, other work running on the Mac). Medium and low quality have 70 % and 35 % of the moving vehicles.
+- **Verified:** `test/traffic.test.mjs` rewritten (26 checks; five simulated minutes, was fifteen); all 19 test files pass; seen in the game at street level and from the air. Unmodified smoke test: all 73 checks ok, 0 console errors; the live folder loads with this and the Session 44 rocks together.
+- **Limits:** vehicles can still brush through each other at a tight junction. No traffic lights, wheels do not turn, not solid. Liveries, car shapes and parking places are drawn from general knowledge, not from photographs or a survey. Mac and Windows builds NOT rebuilt.
+
+## Session 46 - boiler reefs shown as reefs, not rocks (Claude, 2026-12-26)
+Alex: "You are mistaking the boiler reefs for rocks in some of these photos"
+- **What was wrong:** Session 44 read the flat, round, pale shapes in the aerial photo as low rocks. They are boiler reefs (algal cup reefs): built up by red algae and worm shells, awash at the surface, round or crescent, with a pool in the middle. The map outlines them the same way as real rocks, so the automatic rules made the same mistake elsewhere on the south shore.
+- **Now, east of Horseshoe Bay:** 39 pieces set by hand as rocks in the sea are boiler reefs, including the whole string off Angle Beach and those off Chaplin Bay, Jobson's Cove and Warwick Long Bay. Peel Rock and its island, the spurs, the Stonehole finger and the big stack are still rock.
+- **Now, rest of the south shore:** 52 more outlines on the map (47 along the 3 km of coast up to and just past Horseshoe Bay, 5 off Cooper's Island) are reefs. The ones that look dark, jagged and shadowed in the photo stay rock (`REAL_ROCKS` in `js/shore-plan.js`; `EAST_REEFS` is the opposite list for the east end).
+- **How:** `boilerA/B` redrawn in `tools/blender/shore.py` and `boilerC` added (three grown together); `isletA/B` removed. `sortRocksFromReefs` in `js/shore-plan.js` does the sorting. Surf now runs over the seaward rim (`js/shore.js`). Scattered reefs are only placed where open sea lies to the south, no longer in sheltered bays.
+- **Behaviour:** reefs are about 0.3 m high. A low pass clears them; a flying boat run onto one at speed is wrecked. None within 1.3 km of either flying boat's take-off run.
+- **Verified:** browser smoke test all ok, 0 console errors; all 19 test files pass (`test/beaches.test.mjs` 26 checks, `test/rocks.test.mjs` 38). The check that wanted "a rock in the shallows" now wants a reef there and no rock.
+- **Limits:** rock or reef was judged by eye from aerial photos; the closest calls are small shapes near the shore. The scattered reefs elsewhere are placed by rule, not surveyed. Mac and Windows builds NOT rebuilt.
+
+## Session 47 - the whales moved close to the paraglider start (Claude, 2026-12-28)
+Alex: "Move the Whales much closer to the paraglider start"
+- **Now:** the pod stays 1.1 to 1.4 km from the launch beach, ahead and a little to the right of the take-off run. It used to start about 2 km out and roam up to 3.6 km away.
+- **Depth:** they now swim in about 50 ft of water, not 60 ft (`MIN_DEPTH` 14.5 m, was 17.5). The 60 ft water is what kept them so far out; nearer in than this it is reef and surf.
+- **How:** `js/whales-plan.js`: the pod lives in one round patch of sea (`PATCH`, 180 m radius), the nearest one ahead of the launch that is deep enough and clear of reef all over (`findPatch`, replaces `findStart`). `whaleDepth` counts reef as no water; `js/life.js` uses it. The old look-ahead steering is gone: tried in the smaller area, it left the pod stuck at the edge with some seeds.
+- **Verified:** flown in the game from the beach: over the pod 87 s after lift-off, whales at the surface on the way, no page errors. `test/whales.test.mjs` 20 checks (1 new: the pod keeps moving); two simulated hours with each of 16 seeds; all 19 test files pass.
+- **Limits:** quick to reach, but still small from far off: plain to see at 150 m away and 150 ft up, not picked out in a still picture from 575 m. The in-flight start (800 ft) is elsewhere, about 6 km from the whales. Mac and Windows builds NOT rebuilt.

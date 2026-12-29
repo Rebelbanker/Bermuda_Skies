@@ -1,5 +1,0 @@
-## Session 18b - turquoise marks on the beaches (Claude, 2026-10-19)
-Alex: "The beaches have lots of weird light/blue marks where sand should be." Visual only.
-- **Cause:** a byte-overflow bug in the land-colour texture (`buildLandTexture`, `js/terrain.js`). Each texel's class colour is multiplied by a brightness variation of 0.88-1.2; pale beach sand is (238, 212, 186), so red reached about 285 and a `Uint8Array` wraps instead of clamping (285 becomes about 29). Those sand texels turned into (5, 232, 203), turquoise, in 6 m blocks, softened by the texture filtering. It was in the terrain colour itself: not the ocean, the grass/detail layers or houses (still there with `?nodetail`, `?nocover`, the water hidden and every other object hidden).
-- **Fix:** the texel colour is scaled down (hue kept) when any channel would exceed 255. Beach texels that were turquoise island-wide: all of them now sand, 0 of 10,257 turquoise. No other class could overflow (only sand is that pale).
-- **Verified:** launch beach and its approach rendered before/after (115, 55 and 12 m up); `npm test` all suites pass. Not seen on a real GPU.

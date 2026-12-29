@@ -1,5 +1,5 @@
 // Ambient life for Bermuda: longtail birds wheeling along the coast, sailboats and motorboats with wakes in the
-// sheltered water. (The cruise ship at King's Wharf lives in js/dockyard.js.) Everything is instanced / a handful of draw calls and
+// sheltered water. (The cruise ships at King's Wharf and Heritage Wharf live in js/landmarks.js.) Everything is instanced / a handful of draw calls and
 // costs a few microseconds of CPU per frame.
 
 import * as THREE from 'three';
@@ -10,6 +10,7 @@ import { seabedAt } from './seabed.js';
 import { keepAlpha } from './post.js';
 import { toonifyAircraft } from './look.js';
 import { buildWhales } from './whales.js';
+import { whaleDepth } from './whales-plan.js';
 
 function mulberry32(seed) {
   return function () {
@@ -256,7 +257,7 @@ export function buildLife(scene, ocean) {
   const ferries = buildFerries(scene, world);
   // humpbacks off the paraglider launch beach (?nowhales switches them off)
   const noWhales = typeof document !== 'undefined' && /[?&]nowhales\b/.test(location.search);
-  const whales = noWhales || !world.computeBeachStart ? null : buildWhales(scene, world, sb, (x, z) => (world.classAt(x, z) === CLS.SEA ? seabedAt(sb, x, z).depth : 0), world.computeBeachStart(), (x, z, s) => { if (ocean && ocean.wake) ocean.wake.splash(x, z, s); });
+  const whales = noWhales || !world.computeBeachStart ? null : buildWhales(scene, world, sb, (x, z) => whaleDepth(world.classAt(x, z) === CLS.SEA, seabedAt(sb, x, z)), world.computeBeachStart(), (x, z, s) => { if (ocean && ocean.wake) ocean.wake.splash(x, z, s); });
 
   const bs = [];
   const rng = mulberry32(31);

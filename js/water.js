@@ -395,10 +395,11 @@ const FRAG = /* glsl */`
     float lam = 70.0 + 70.0 * vn(p * 0.0021 + 5.0);
     float ph = sdL / lam + time * 0.075 + 0.45 * vn(p * 0.006) + 0.12 * vn(p * 0.03);
     float saw = fract(ph);
-    float front = smoothstep(0.0, 0.035, saw) * (1.0 - smoothstep(0.035, 0.36, saw));
-    float wvStrength = smoothstep(0.30, 0.72, h21(vec2(floor(ph), floor(lam))) + 0.25 * surf);
+    float front = smoothstep(0.0, 0.035, saw) * (1.0 - smoothstep(0.035, 0.17, saw));     // a breaker, not a 40 m wide white sheet
+    // how strongly each wave breaks along its length: smooth along the crest, so a breaker tapers off and never stops at a cut edge
+    float wvStrength = smoothstep(0.48, 0.74, vn(p * 0.013 + floor(ph) * vec2(17.3, 9.1)) + 0.20 * surf + 0.35 * (vn(p * 0.11) - 0.5));
     float lines = front * wvStrength * smoothstep(0.42, 0.70, vn(p * 0.016 + vec2(time * 0.02, 0.0)) * 0.75 + nz * 0.4 + 0.12 * surf);
-    float boil = smoothstep(0.5, 1.0, surf) * smoothstep(0.35, 0.7, vn(p * 0.11 - vec2(time * 0.15, 0.0))) * 0.75;
+    float boil = smoothstep(0.62, 1.0, surf) * smoothstep(0.55, 0.82, vn(p * 0.11 - vec2(time * 0.15, 0.0))) * 0.75;      // patches of white water, not a sheet: the turquoise has to show
     foam = max(foam, surf * (lines * 1.25 + boil));
     // rim reef: the breaking waves run parallel to the outer edge of the platform - a broken white band on the crest,
     // then lines rolling in across the fore-reef terrace behind it

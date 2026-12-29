@@ -3,6 +3,9 @@
 
 import { applyDockyardWorld } from './dockyard.js';
 import { applySeabaseWorld } from './seabase.js';
+import { applyLandmarksWorld } from './landmarks.js';
+import { applyShoreWorld } from './shore-plan.js';
+import { createSand } from './beach-sand.js';
 import * as THREE from 'three';
 import { keepAlpha } from './post.js';
 import { smoothstep } from './math3d.js';
@@ -21,6 +24,8 @@ export const RUNWAY = {
 export function setWorld(w) {
   applyDockyardWorld(w);                         // level the Dockyard quays, take out the boxes that become models, pier mask
   applySeabaseWorld(w);                          // Darrell's Island flying-boat base: levelled apron, no trees
+  applyLandmarksWorld(w);                        // lighthouses, hotels, City Hall...: take out the map's boxes, level the ground (js/landmarks.js)
+  applyShoreWorld(w);                            // the south shore: which coast faces the ocean, the ground behind cliffs and beaches (js/shore-plan.js)
   world = w;
   const rw = w.meta.airport.runway;
   if (rw) {
@@ -112,7 +117,7 @@ function hash(i) {
 export const PALETTE = [];
 PALETTE[CLS.LAND] = [96, 132, 66];
 PALETTE[CLS.BEACH] = [240, 203, 200];      // Bermuda's pink sand (crushed red foraminifera + coral): pale rose-cream, not yellow
-PALETTE[CLS.ROCK] = [146, 134, 120];
+PALETTE[CLS.ROCK] = [116, 117, 124];
 PALETTE[CLS.WOOD] = [36, 82, 44];
 PALETTE[CLS.SCRUB] = [84, 120, 62];
 PALETTE[CLS.GRASS] = [122, 164, 80];
@@ -133,6 +138,16 @@ export function buildLandTexture(w) {
       const o = k * 4;
       if (c === CLS.SEA && r < 40) { data[o + 3] = 0; data[o] = 60; data[o + 1] = 130; data[o + 2] = 140; continue; }
       let base = PALETTE[c] || PALETTE[CLS.LAND];
+      // The terrain shader draws the sand (js/beach-sand.js). Where a beach meets the green, the map underneath is painted green a
+      // cell or two under the sand, so no blurred pink shows past the crisp edge.
+      if (c === CLS.BEACH && w.beachDist) {
+        let g = -1;
+        for (let b = -2; b <= 2 && g < 0; b++) for (let a = -2; a <= 2; a++) {
+          const q = w.cls[(j + b) * L.w + i + a];
+          if (q !== undefined && q !== CLS.BEACH && q !== CLS.SEA && q !== CLS.ROCK) { g = q; break; }
+        }
+        if (g >= 0) base = PALETTE[g] || base;
+      }
       const n1 = hash(k * 2654435761), n2 = hash((i >> 2) * 7919 + (j >> 2) * 104729);
       let f = 0.88 + 0.16 * n1 + 0.16 * n2;
       if (c === CLS.WOOD) f = 0.78 + 0.34 * n1 + 0.22 * n2;       // mottled canopy
@@ -190,6 +205,7 @@ export function buildTerrainMesh() {
   const mat = new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.5, roughness: 1, metalness: 0 });
   const WORLD_W = L.w * L.res, WORLD_H = L.h * L.res;
   const detail = typeof document !== 'undefined' && !/[?&]nodetail\b/.test(location.search) ? createGroundDetail(w) : null;   // close-range grain (js/detail.js)
+  const sand = createSand(w);                                                          // crisp-edged pink sand (js/beach-sand.js)
   mat.onBeforeCompile = (sh) => {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
@@ -200,6 +216,7 @@ export function buildTerrainMesh() {
         vec2 wp = vMapUv * vec2(${WORLD_W.toFixed(1)}, ${WORLD_H.toFixed(1)});
         float dn = 0.84 + 0.20 * vn(wp / 5.0) + 0.14 * vn(wp / 1.7) + 0.08 * vn(wp / 24.0);
         diffuseColor.rgb *= dn;`);
+    sand.patch(sh);
     if (detail) detail.patch(sh);
   };
 

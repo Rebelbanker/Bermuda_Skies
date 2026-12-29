@@ -1,0 +1,9 @@
+.DS_Store
+node_modules/
+Builds/
+desktop/_to_delete/
+desktop/app/game/
+desktop/dist/
+desktop/node_modules/
+_claude_transfer_src.tgz
+Claude outputs/_cloud_src.tgz
