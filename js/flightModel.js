@@ -224,6 +224,7 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0, soli
     brakes: false,     // wheel brakes on the ground, airbrake in the air (jet)
     trim: 0,           // trim key held: +1 = nose-up trim, −1 = nose-down (paraglider: trimmers slow / fast)
     assist: false,
+    autoTrim: false,   // trim by itself: stick centred = hold the flight path, 1 g in level flight (the game always sets this)
     autopilot: false,
     gearDown: true,
   };
@@ -231,6 +232,9 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0, soli
   // ---- internal control-system / bookkeeping state ----
   let apWas = false, apAlt = 0, apSpeed = 0, apThrI = 0;
   let bankHold = null;
+  let freeT = 0;                               // time the pitch stick has been centred (automatic trim)
+  let pathRef = null;                          // climb angle the automatic trim is holding
+  let groundTrim = null;                       // take-off trim, worked out once per flight
   let airTime = 0, maxSinkContact = 0, touchdownArmed = false;
   const lowLoadT = [0, 0];                     // paraglider: time each riser has been (nearly) slack
   let noCollapse = false;                      // (while an air start settles)
@@ -500,7 +504,7 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0, soli
       let tx = fwdW.x, tz = fwdW.z;
       const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
       if (c.steer) {
-        const a = -(ctl.steer || 0) * c.steer;                 // + steer = nose right
+        const a = (ctl.steer || 0) * c.steer * (c.r.z < 0 ? 1 : -1);      // + steer = nose right: a nose wheel turns right, a tail wheel left
         const ca = Math.cos(a), sa = Math.sin(a);
         const nx = tx * ca - tz * sa, nz = tx * sa + tz * ca; tx = nx; tz = nz;
       }
@@ -601,13 +605,17 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0, soli
     apWas = ap;
     s.autopilot = ap;
     s.assist = !!input.assist;
-    s.trim = clamp(s.trim + input.trim * (ctlCfg.trimRate || 0.25) * h, -1, 1);
+    s.autoTrim = !!input.autoTrim && !ppg;
+    if (!s.autoTrim) s.trim = clamp(s.trim + input.trim * (ctlCfg.trimRate || 0.25) * h, -1, 1);
     if (ppg) return ppgControls(h, ap);
 
     const CS = ctlCfg;
     const bankR = s.bank, pitchA = s.pitch, nz = s.gLoad;
     const qRate = s.omega.x, pR = -s.omega.z, rR = -s.omega.y;
     let e = input.pitch, a = input.roll, r = input.rudder;
+    // (not in the first seconds off the ground: the take-off trim flies the rotation and the first climb, then this takes over)
+    freeT = air && airTime > 3 && !ap && Math.abs(e) < 0.03 ? freeT + h : 0;
+    if (freeT === 0) pathRef = null;
 
     if (ap) {
       // ---------------- autopilot: wings level + altitude hold ----------------
@@ -631,9 +639,8 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0, soli
         const err = nCmd - nz;
         s.trim = clamp(s.trim + err * CS.assistTrimRate * h, -1, 1);
         e = clamp(err * CS.assistPitchGain - qRate * CS.assistPitchDamp, -0.35, 0.35);
-      } else {
-        e -= qRate * CS.assistPitchDamp * 0.5;
-      }
+      } else if (stickFree && s.autoTrim) e = autoTrim(h);
+      else e -= qRate * CS.assistPitchDamp * 0.5;
       // protection: back stick is limited near the stall AoA and at the g limit
       const aoaMargin = (AF.assistAoA ?? 0.25) - s.aoa;
       if (e > 0 && aoaMargin < 0.05) e *= clamp(aoaMargin / 0.05, 0, 1);
@@ -653,6 +660,7 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0, soli
       r = clamp(r + CS.assistYawGain * s.sideSlip, -1, 1);    // β > 0 = air from the right -> right rudder
     } else {
       bankHold = null;
+      if (s.autoTrim) { if (freeT > 0) e = autoTrim(h); else if (!air) retrimForTakeoff(h); }
     }
 
     // ---------------- yaw damper (jet; limited authority, washed out in turns) ----------------
@@ -700,6 +708,31 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0, soli
       steer: clamp(input.rudder + input.roll * (AF.steerWithRoll ?? 0.5), -1, 1) * (0.25 + 0.75 * steerFade),
       brakes: s.brakes, gearDown: s.gearDown, airbrake: s.airbrake,
     };
+  }
+
+  // AUTOMATIC TRIM (aeroplanes; always on in the game): with the stick centred the elevator and the trim hold the load factor
+  // that keeps the flight path straight: 1 g in level flight, a little less in a climb or dive, whatever the speed, power or
+  // flaps. The stick works as before on top of it. It does not add lift in a turn: that is still the pilot's pull (or ASSIST).
+  // Near the stall it stops asking for more and lets the nose down; once stalled or spinning it leaves the controls alone.
+  function autoTrim(h) {
+    const s = S, CS = ctlCfg;
+    const over = s.aoa - (AF.autoTrimAoA ?? 0.2);            // rad past the steepest angle of attack it will hold
+    if (s.spinning || over > 0.14 || s.speed < 8) return 0;
+    const k = Math.min(1, freeT / 0.3);                      // ease in after the stick is let go
+    // wings near level: keep the climb angle the stick left it in (within a degree of level = level)
+    const level = Math.abs(s.bank) < 0.35 && Math.abs(s.pitch) < 1;
+    if (level && pathRef === null && freeT > 0.5) pathRef = Math.abs(s.gamma) < DEG ? 0 : s.gamma;
+    const hold = pathRef === null || !level ? 0 : clamp((pathRef - s.gamma) * s.speed * 0.25 / G, -0.3, 0.3);
+    const err = Math.min(Math.cos(s.gamma) + hold - s.gLoad, -over * 12);
+    // (s.feel: the faster, the less elevator a g takes)
+    s.trim = clamp(s.trim + clamp(err, -0.6, 0.6) * k * (CS.autoTrimRate ?? CS.assistTrimRate) * s.feel * h, -1, 1);
+    return k * clamp(err * CS.assistPitchGain - s.omega.x * CS.assistPitchDamp, -0.35, 0.35);
+  }
+  // slow on the ground again: back to the take-off setting
+  function retrimForTakeoff(h) {
+    if (S.speed > 20) return;
+    groundTrim ??= clamp(solveTrim({ V: AF.vTakeoffTrim || 30, gamma: 0, gearDown: true, flapExt: S.flapExt }).elevator / ctlCfg.trimRange, -1, 1);
+    S.trim = towards(S.trim, groundTrim, 0.2, h);
   }
 
   // paraglider: ↓ both brakes, ↑ speed bar, ← / → brake toggles, rudder keys = weight shift, trim = trimmers
@@ -1126,14 +1159,14 @@ export function createFlightModel({ groundHeight, airframe, waterLevel = 0, soli
       collapse: 0, collapseL: 0, collapseR: 0, lineG: 1, brakeL: 0, brakeR: 0, speedBar: 0, weightShift: 0,
     });
     S.flapExt = AF.flaps === 'gear' && S.gearDown ? 1 : AF.flaps === 'auto' ? 1 - sstep(AF.flapSpeed[0], AF.flapSpeed[1], V) : 0;
-    apWas = false; bankHold = null; airTime = onGround ? 0 : 1; lowLoadT[0] = lowLoadT[1] = 0; acc = 0;
+    apWas = false; bankHold = null; freeT = 0; pathRef = null; groundTrim = null; S.feel = 1; airTime = onGround ? 0 : 9; lowLoadT[0] = lowLoadT[1] = 0; acc = 0;
     touchdownArmed = !onGround; maxSinkContact = 0;
     S.trim = 0;
     let theta = init.pitch ?? 0, throttle = init.throttle ?? 0;
     S.pos = v3(init.x, init.y, init.z);                   // (altitude-dependent trim needs the start height)
     if (AF.fuel) S.fuel = init.fuel ?? AF.fuel.start ?? AF.fuel.capacity;
     const inSave = { ...input };
-    Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: 0, assist: false, autopilot: false, brakes: false, afterburner: false });
+    Object.assign(input, { pitch: 0, roll: 0, rudder: 0, trim: 0, assist: false, autoTrim: false, autopilot: false, brakes: false, afterburner: false });
 
     if (!onGround && V > 1 && !twoBody) {
       const gamma = Math.atan2(vy, Math.hypot(vx, vz));

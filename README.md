@@ -57,7 +57,7 @@ from the water only.
 | ← / → | ailerons | ailerons | ailerons | **brake toggles** (turn; release and it levels itself) |
 | ↑ / ↓ | elevator | elevator | elevator | ↓ **both brakes**, ↑ **speed bar** |
 | Q / E | rudder | rudder | rudder | **weight shift** |
-| [ / ] | pitch trim | pitch trim | pitch trim | trimmers (fast / slow) |
+| [ / ] | — (trim is automatic) | — (automatic) | — (automatic) | trimmers (fast / slow) |
 | Aerobatics | loops, Immelmann, rolls, split-S, spins | loops from 550+ kt (heavy: it runs out of speed over the top), Immelmann, rolls, slow wide spins | loops (dive to ~70 kt), Immelmann, slow rolls, hammerhead, spins | wingovers, spiral dives, stalls, spins — no loops (the lines go slack) |
 
 ### First flight — Alpha Jet (runway start)
@@ -65,19 +65,19 @@ from the water only.
 2. **SHIFT + =** for full power. At **~125 KTS** hold **↓** for about half a
    second and let go — it rotates and flies off. (Holding ↓ longer pulls the
    stick fully back: you'll scrape the tail.)
-3. **G** gear up, throttle back a little (**-**). The take-off trim keeps it
-   climbing hands-off; trim with **[** / **]** until it holds the attitude you want.
+3. **G** gear up, throttle back a little (**-**). Let go of the
+   stick and it holds its climb angle: the pitch trim is automatic.
 4. Bank with taps of **← / →**. It's stick and rudder now: the stick springs
    back when you let go and the jet stays roughly where you put it. Press **F**
-   for **ASSIST** (auto-trim, bank hold, coordinated turns, stall and g
+   for **ASSIST** (bank hold, level turns, coordination, stall and g
    protection) if you want it to hold things for you.
 5. Aerobatics: **loop** — 380+ KTS, full power, hold **↓** (~4–7 g), ease off
    when STALL flashes over the top. **Immelmann** — the same from ~430 KTS, then
    roll upright at the top. **Aileron roll** — hold → (≈1.7 s per roll).
    **Spin** — at the stall hold **↓** + **E**; recover with **Q** (opposite
    rudder) and a dab of **↑**, then pull out of the dive.
-6. Land on **12/30** at 140–160 KTS, gear down (**G**), trim nose-up (**]**)
-   as you slow, flare a little, **B** to brake.
+6. Land on **12/30** at 140–160 KTS, gear down (**G**); it trims
+   itself as you slow. Flare a little, **B** to brake.
 
 ### First flight — Lightning (runway start; hard mode)
 1. Pick **Lightning** → **✈ Take off from TXKF · runway 12 · reheat**.
@@ -137,7 +137,7 @@ The arrow keys are the joystick, as in the old DOS sims: **↑ pushes the stick
 forward (nose down), ↓ pulls it back (nose up)**. It's a *keyboard joystick*:
 holding a key moves the stick smoothly towards full deflection (a tap is a
 small input, a held key is a big one) and letting go springs it back to the
-centre (= your trim). If you'd rather have ↑ = climb, tick **Invert pitch** on
+centre (1 g in level flight: the trim is automatic). If you'd rather have ↑ = climb, tick **Invert pitch** on
 the menu or press **I** in flight (saved in your browser).
 
 | Key | Action |
@@ -145,8 +145,8 @@ the menu or press **I** in flight (saved in your browser).
 | **↑ / ↓** | Stick forward / back (paraglider: speed bar / both brakes) |
 | **← / →** | Stick left / right — ailerons (paraglider: brake toggles); steer on the ground |
 | **Q / E** | Rudder left / right (paraglider: weight shift) |
-| **[** / **]** · **SHIFT ↑ / ↓** | Trim nose down / up (paraglider: trimmers fast / slow) |
-| **F** | **ASSIST** on / off: auto-trim, bank hold, turn coordination, stall + g protection (off by default) |
+| **[** / **]** · **SHIFT ↑ / ↓** | Paraglider trimmers fast / slow (the aeroplanes trim themselves) |
+| **F** | **ASSIST** on / off: bank hold, level turns, turn coordination, stall + g protection (off by default) |
 | **=** / **-** | Throttle up / down 10 % (hold to keep moving) |
 | **SHIFT =** / **SHIFT -** | Max / min power |
 | **A** | Afterburner on/off (lights at full power) |
@@ -171,8 +171,8 @@ the menu or press **I** in flight (saved in your browser).
 
 Works together with the keyboard; made for the Thrustmaster T.Flight Hotas X. Open the game, press any button on the
 stick (browsers hide it until then) and check the bars in the menu's **Joystick & throttle** panel. If a bar moves the
-wrong way or not at all, use **Set up axes**. Stick = roll and pitch, twist or the throttle's rocker = rudder, hat = trim
-(forward / back) and zoom (left / right). The throttle lever takes over when you move it.
+wrong way, use **Reverse twist** / **Reverse rocker** or **Set up axes**. Stick = roll and pitch, twist or the throttle's
+rocker = rudder, hat = zoom (left / right) and the paraglider's trimmers (forward / back). The throttle lever takes over when you move it.
 
 | Button | Action | Button | Action |
 |---|---|---|---|
@@ -222,7 +222,8 @@ coordinates so surfaces and wheels line up with what you see.
   going as a steep spin, as many jets do). Ultralight: ~117°/s, recovers at once.
 - **Controls:** stick → expo → **artificial feel** (above ~175 kt the jet's full
   stick is ~8 g, not 15) + trim → actuator rate → surfaces. The jet has a small
-  yaw damper. **ASSIST** (F) adds auto-trim, bank hold, turn coordination and
+  yaw damper. **Automatic trim** (always on): stick centred = the flight path held straight, 1 g in
+  level flight, easing off near the stall. **ASSIST** (F) adds bank hold, level turns, coordination and
   AoA / g protection. **Autopilot** (P): wings level + altitude hold (+ auto-
   throttle on the light aircraft).
 - **Paraglider:** two bodies — canopy and pilot — joined by four tension-only

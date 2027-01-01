@@ -190,6 +190,37 @@ console.log('Alpha Jet — flight model tests');
   check('water: flying into the sea is a splashdown', w.state.crashed && w.state.crashReason === 'splashdown', w.state.crashReason);
 }
 
+// ---- automatic trim (always on in the game) and nose-wheel steering, every aeroplane ----
+for (const [id, V] of [['jet', 130], ['lightning', 200], ['ultralight', 22.5], ['goose', 62], ['clipper', 62]]) {
+  const mkAuto = (v) => {
+    const m = createFlightModel({ groundHeight: () => -9000, airframe: AIRFRAMES[id] });
+    m.reset({ x: 0, y: 1500, z: 0, vx: 0, vy: 0, vz: -v, onGround: false, gearDown: false, trimThrottle: true });
+    m.input.autoTrim = true;
+    return m;
+  };
+  const m = mkAuto(V), h0 = m.state.pos.y, v0 = m.state.speed;
+  m.input.throttle = Math.min(1, m.input.throttle + 0.35);
+  let gLo = 9, gHi = -9;
+  fly(m, 25, null, () => { gLo = Math.min(gLo, m.state.gLoad); gHi = Math.max(gHi, m.state.gLoad); });
+  check(`auto-trim ${id}: power up, hands off: 1 g (±0.1) and level (±100 ft) while it speeds up`, gLo > 0.9 && gHi < 1.1 && Math.abs(m.state.pos.y - h0) * FT < 100 && m.state.speed > v0 * 1.05,
+    `${gLo.toFixed(2)}-${gHi.toFixed(2)} g, ${((m.state.pos.y - h0) * FT).toFixed(0)} ft, ${(m.state.speed / v0).toFixed(2)}x`);
+  const q = mkAuto(V);
+  fly(q, 1, (mm) => { mm.input.pitch = 0.35; }); q.input.pitch = 0; fly(q, 8);
+  check(`auto-trim ${id}: pull, let go: back to 1 g (±0.12)`, Math.abs(q.state.gLoad - 1) < 0.12 && !q.state.crashed, `${q.state.gLoad.toFixed(2)} g`);
+  const s = mkAuto(V);
+  let warn = 0;
+  s.input.throttle = 0; fly(s, 90, null, () => { warn = Math.max(warn, s.state.stallWarn); });
+  check(`auto-trim ${id}: power off, hands off 90 s: sinks without stalling`, !s.state.spinning && Math.abs(s.state.pitch) < 0.5 && s.state.vel.y < 0, `pitch ${(s.state.pitch * DEG).toFixed(0)}° warn ${warn.toFixed(2)}`);
+}
+for (const id of ['jet', 'lightning', 'ultralight', 'goose', 'clipper', 'ppg']) {
+  const sea = id === 'goose' || id === 'clipper';
+  const m = createFlightModel({ groundHeight: () => (sea ? -20 : 3), airframe: AIRFRAMES[id], waterLevel: 0 });
+  m.reset({ x: 0, y: 5, z: 0, onGround: true, gearDown: !sea, throttle: 0 });
+  m.input.throttle = 0.35; fly(m, 5);
+  const h = m.state.heading; m.input.rudder = 0.1; fly(m, 2);
+  check(`steering ${id}: right rudder turns right on the ground / water`, m.state.heading > h + 0.003, `${((m.state.heading - h) * DEG).toFixed(1)}°`);
+}
+
 // ---- the keyboard path (js/controls.js: keyboard joystick, same as the game) ----
 {
   const p = new KeyPilot('jet', { x: 0, y: 5, z: 0, yaw: 0, onGround: true, gearDown: true, throttle: 0 }, { groundHeight: flat });

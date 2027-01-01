@@ -6,12 +6,14 @@ const byId = (id) => document.getElementById(id);
 export class JoystickPanel {
   constructor(joy) {
     this.joy = joy;
-    this.el = Object.fromEntries(['joyStatus', 'joyLive', 'joyRoll', 'joyPitch', 'joyThrottle', 'joyRudder', 'joyButton', 'joyAsk', 'joySetup', 'joySkip', 'joyReset'].map((k) => [k, byId(k)]));
+    this.el = Object.fromEntries(['joyStatus', 'joyLive', 'joyRoll', 'joyPitch', 'joyThrottle', 'joyRudder', 'joyButton', 'joyAsk', 'joySetup', 'joySkip', 'joyReset', 'joyRevTwist', 'joyRevRocker'].map((k) => [k, byId(k)]));
     byId('joyButtons').innerHTML = Object.entries(BUTTONS).map(([n, [, what]]) => `<span><b>${n}</b></span><span>${what}</span>`).join('');
     const click = (k, f) => this.el[k].addEventListener('click', () => { f(); this.el[k].blur(); });
     click('joySetup', () => (joy.setup ? joy.cancelSetup() : joy.startSetup()));
     click('joySkip', () => joy.skipSetup());
     click('joyReset', () => joy.resetLayout());
+    click('joyRevTwist', () => joy.reverse('twist'));
+    click('joyRevRocker', () => joy.reverse('rocker'));
     this.lastButton = '';
   }
 
@@ -31,7 +33,7 @@ export class JoystickPanel {
     text(el.joyAsk, step ? step.text : '');
     el.joyAsk.classList.toggle('hidden', !step);
     el.joySkip.classList.toggle('hidden', !step);
-    el.joyReset.classList.toggle('hidden', !!step);
+    for (const k of ['joyReset', 'joyRevTwist', 'joyRevRocker']) el[k].classList.toggle('hidden', !!step);
     text(el.joySetup, step ? 'Cancel' : 'Set up axes');
   }
 }

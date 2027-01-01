@@ -118,7 +118,7 @@ export class Joystick {
     }
 
     const hat = L.hat === null ? { x: 0, y: 0 } : readHat(this.axes[L.hat] ?? 2);
-    this.trim = -hat.y;                                       // forward = nose down, like [
+    this.trim = -hat.y;                                       // paraglider trimmers: forward = fast, like [
     if (hat.x && hat.x !== this.hatX) this.press(hat.x > 0 ? 'KeyX' : 'KeyZ');
     this.hatX = hat.x;
 
@@ -170,10 +170,22 @@ export class Joystick {
     this.axes.forEach((v, i) => {
       if (i === this.layout.hat || used.has(i)) return;
       if (!s.base[i]) { s.base[i] = v; return; }              // first real value: a starting point, not a movement
+      // stick, twist and rocker spring back: only a push away from the centre counts, never the way back to it
+      const spring = step.id !== 'throttle';
+      if (spring && Math.abs(v) < 0.15) s.base[i] = v || 0.001;
       const d = v - s.base[i];
+      if (spring && v * d <= 0) return;
       if (Math.abs(d) > step.travel && (!best || Math.abs(d) > Math.abs(best.d))) best = { i, d };
     });
     if (best) { s.found[step.id] = { axis: best.i, sign: Math.sign(best.d) }; this.nextSetup(); }
+  }
+  // the panel's "Reverse" buttons: which = 'twist' or 'rocker'
+  reverse(which) {
+    const m = this.layout?.[which];
+    if (!m) return;
+    this.layout[which] = { ...m, sign: -m.sign };
+    this.saved[this.id] = this.layout;
+    this.save();
   }
   resetLayout() {
     if (!this.connected) return;

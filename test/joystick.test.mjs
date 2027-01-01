@@ -74,5 +74,17 @@ const release = (r, b) => { r.pad.buttons[b - 1].pressed = false; r.joy.poll(); 
   ok(again.joy.layout.roll.axis === 3 && again.joy.layout.twist.axis === 0, 'remembered next time');
   again.joy.resetLayout(); ok(again.joy.layout.roll.axis === 0 && again.store['bermudaSkies.joystick'] === '{}', 'reset');
 }
+{
+  // set-up: a quick press that is first seen half way, then springs back, must not be learned backwards
+  const r = rig(), { pad, joy } = r;
+  joy.poll(); joy.startSetup();
+  const move = (i, ...vs) => { for (const v of vs) { pad.axes[i] = v; joy.poll(); } };
+  move(0, 0.7, 1, 0.5, 0.004); ok(joy.setupStep.id === 'roll', 'setup: the way back to the centre is not a movement');
+  move(0, 0.5, 1); ok(joy.setup.found.roll.sign === 1, 'setup: the next push is, the right way round');
+  joy.cancelSetup();
+  pad.axes[0] = 0.004; pad.axes[5] = 1; joy.poll(); const was = joy.rudder;
+  joy.reverse('twist'); joy.poll(); ok(was === 1 && joy.rudder === -1, 'Reverse twist');
+  const again = rig(r.store); again.pad.axes[5] = 1; again.joy.poll(); ok(again.joy.rudder === -1, 'and it is remembered');
+}
 console.log(`${n - bad}/${n} joystick checks passed`);
 if (bad) process.exit(1);

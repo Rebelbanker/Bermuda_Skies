@@ -64,11 +64,12 @@ export function makeSticks(kind) {
 // invertPitch swaps them. [ / ] trim nose down / up, and SHIFT + ↑ / ↓ trims instead of moving the
 // stick. Q / E = rudder (paraglider: weight shift). Returns the inputs for the flight model plus
 // which way the pitch / roll keys are pushing (for the autopilot disconnect).
-export function mapKeys(isDown, sticks, dt, { invertPitch = false } = {}) {
+export function mapKeys(isDown, sticks, dt, { invertPitch = false, autoTrim = false } = {}) {
   let up = isDown('ArrowUp'), down = isDown('ArrowDown');
   if (invertPitch) [up, down] = [down, up];
   let trimDir = (isDown('BracketRight') ? 1 : 0) - (isDown('BracketLeft') ? 1 : 0);
-  if ((isDown('ShiftLeft') || isDown('ShiftRight')) && (up || down)) {
+  if (autoTrim) trimDir = 0;                     // the aircraft trims itself: no trim keys, SHIFT + arrow = plain stick
+  else if ((isDown('ShiftLeft') || isDown('ShiftRight')) && (up || down)) {
     trimDir += (down ? 1 : 0) - (up ? 1 : 0);
     up = down = false;
   }

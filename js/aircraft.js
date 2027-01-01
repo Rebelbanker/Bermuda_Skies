@@ -144,9 +144,9 @@ export const AIRCRAFT = {
           ? 'SHIFT = for full power · ↓ (stick back) to rotate at 120–130 KTS'
           : s.speed < 60 ? 'Accelerating… rotate gently with ↓ at 120–130 KTS' : 'NOW! Ease back (↓) and climb';
       } else if (c.mode === 'ground' && !s.onGround && s.gearDown && c.aglFt < 400 && c.vsiFpm > 0 && c.speedKt > 150) {
-        hint = 'Positive climb · G for gear up · trim with [ / ] so it holds the climb hands-off';
+        hint = 'Positive climb · G for gear up · let go of the stick and it holds the climb';
       } else if (!s.onGround && s.gearDown && c.altFt < 2500 && c.vsiFpm < 0 && c.speedKt < 210) {
-        hint = 'Line up with 12/30 · 140-160 KTS · gear down (G) · trim nose-up with ] as you slow';
+        hint = 'Line up with 12/30 · 140-160 KTS · gear down (G) · it trims itself as you slow';
       }
       if (s.landed) hint = 'LANDED · B to brake · SHIFT = then ↓ to go again';
       return hint;
@@ -159,7 +159,7 @@ export const AIRCRAFT = {
       'wings-off': ['CRASHED — WINGS OFF', 'The grass does not forgive a banked touchdown.'],
       terrain: ['CRASHED — TERRAIN', 'Bermuda is mostly rock and salt water.'],
     },
-    tips: 'Real stick and rudder: the arrows move the stick, it springs back when you let go · trim with [ / ] (or SHIFT ↑ / ↓) until it flies hands-off · F = ASSIST (auto-trim, bank hold, g and stall protection) · SHIFT = full power, rotate with ↓ at ~125 kts · loops from ~380 kts pulling ~4 g · spin: full ↓ + rudder at the stall, recover with opposite rudder and ↑ · land on 12/30 at 140–160 kts, gear down (G) · Mac F-keys may need fn',
+    tips: 'Real stick and rudder: the arrows move the stick, it springs back when you let go · pitch trim is automatic: let go and it holds its climb angle at 1 g · F = ASSIST (bank hold, level turns, g and stall protection) · SHIFT = full power, rotate with ↓ at ~125 kts · loops from ~380 kts pulling ~4 g · spin: full ↓ + rudder at the stall, recover with opposite rudder and ↑ · land on 12/30 at 140–160 kts, gear down (G) · Mac F-keys may need fn',
     blurb: 'Dornier Alpha Jet trainer · loops, rolls, spins · afterburner',
   },
 
@@ -212,7 +212,7 @@ export const AIRCRAFT = {
       'wings-off': ['CRASHED — WINGS OFF', 'Those narrow main wheels leave no room for a banked touchdown.'],
       terrain: ['CRASHED — TERRAIN', 'Bermuda is mostly rock and salt water.'],
     },
-    tips: 'The Lightning is fast, thirsty and hard to land · SHIFT = full power, A = reheat (burns fuel fast) · rotate with ↓ at ~150 kts, lift-off ~180 · G gear up, then climb at 450+ kts and zoom · Mach 1 at low level, nearly Mach 2 above 30,000 ft · roll is quick, pitch is sensitive: trim with [ / ] · land at ~170 kts, nose well up (about 10°), a little power, gear down (G) · B = brakes (and airbrake in the air) · fuel is limited: watch FUEL in the top bar',
+    tips: 'The Lightning is fast, thirsty and hard to land · SHIFT = full power, A = reheat (burns fuel fast) · rotate with ↓ at ~150 kts, lift-off ~180 · G gear up, then climb at 450+ kts and zoom · Mach 1 at low level, nearly Mach 2 above 30,000 ft · roll is quick, pitch is sensitive, the trim is automatic · land at ~170 kts, nose well up (about 10°), a little power, gear down (G) · B = brakes (and airbrake in the air) · fuel is limited: watch FUEL in the top bar',
     blurb: 'English Electric Lightning F6 · Mach 2 · reheat · limited fuel · a real handful to land',
   },
 
@@ -272,7 +272,7 @@ export const AIRCRAFT = {
       'wings-off': ['CRASHED — WINGTIP STRIKE', 'Wings level before the wheels touch.'],
       terrain: ['CRASHED — TERRAIN', 'Bermuda is mostly rock and salt water.'],
     },
-    tips: 'SHIFT = for full power, ↓ to lift off at ~35 kts · real stick and rudder: trim with [ / ] for the speed you want, the throttle sets climb or descent · F = ASSIST (auto-trim + bank hold) · Q / E rudder keeps turns coordinated · dive to ~70 kts for a loop · it spins if you hold full ↓ and rudder at the stall: opposite rudder and ↑ to recover · land at 35–45 kts and flare with ↓ · B = wheel brakes',
+    tips: 'SHIFT = for full power, ↓ to lift off at ~35 kts · real stick and rudder: pitch trim is automatic: let go and it holds its climb angle, the throttle sets the speed · F = ASSIST (bank hold, level turns) · Q / E rudder keeps turns coordinated · dive to ~70 kts for a loop · it spins if you hold full ↓ and rudder at the stall: opposite rudder and ↑ to recover · land at 35–45 kts and flare with ↓ · B = wheel brakes',
     blurb: 'Open-air high-wing · 45 kts · stalls, spins, gentle loops',
   },
 
@@ -418,7 +418,7 @@ export const AIRCRAFT = {
       'wings-off': ['CRASHED — WINGTIP IN THE WATER', 'A tip in the sea at 60 kts takes a wing off. Wings level before touchdown.'],
       terrain: ['CRASHED — TERRAIN', 'A Clipper is a poor land animal: hull on sand does not end well.'],
     },
-    tips: 'SHIFT = for full power · Q / E steer on the water · she needs about 1 km and 25-35 s: let her gather speed, then ease the nose to about 7-8° (watch the pitch ladder) and she lifts off at ~67 kts; pull harder and she hops and stalls · climb at ~80 · she is heavy: plan turns early and trim with [ / ] · land on the water at 70–80 kts, nose just above the horizon, a little power, hold it up as the hull settles and throttle back · she cannot land on the runway: there is no gear · the Pan Am Clippers flew Bermuda to New York from Darrell\'s Island in the 1930s',
+    tips: 'SHIFT = for full power · Q / E steer on the water · she needs about 1 km and 25-35 s: let her gather speed, then ease the nose to about 7-8° (watch the pitch ladder) and she lifts off at ~67 kts; pull harder and she hops and stalls · climb at ~80 · she is heavy: plan turns early, she trims herself · land on the water at 70–80 kts, nose just above the horizon, a little power, hold it up as the hull settles and throttle back · she cannot land on the runway: there is no gear · the Pan Am Clippers flew Bermuda to New York from Darrell\'s Island in the 1930s',
     blurb: 'Boeing 314 flying boat · four radials · Bermuda–New York in the 1930s · very heavy, very graceful',
   },
 };

@@ -361,11 +361,13 @@ function readControls(s2, inp, dt) {
   // towards full deflection, letting go springs it back to the centre (= the trim). ↑ = stick
   // FORWARD = nose DOWN, ↓ = stick BACK = nose UP; "Invert pitch" (menu or I) swaps them.
   // Paraglider: ↓ = both brakes, ↑ = speed bar, ← / → = brake toggles, Q / E = weight shift.
-  // TRIM: [ = nose down, ] = nose up (paraglider: trimmers fast / slow); SHIFT + ↑ / ↓ trims too.
+  // TRIM is automatic in the aeroplanes; the paraglider's trimmers are [ fast / ] slow, or SHIFT + ↑ / ↓.
   // A real joystick (js/joystick.js) works at the same time: whichever is deflected further wins.
-  const k = addJoystick(mapKeys((code) => input.isDown(code), craft.sticks, dt, { invertPitch: settings.invertPitch }), joy, craft.sticks);
+  const k = addJoystick(mapKeys((code) => input.isDown(code), craft.sticks, dt, { invertPitch: settings.invertPitch, autoTrim: !ppg }), joy, craft.sticks);
   const { pitchDir, rollDir } = k;
-  inp.pitch = k.pitch; inp.roll = k.roll; inp.rudder = k.rudder; inp.trim = k.trim;
+  inp.pitch = k.pitch; inp.roll = k.roll; inp.rudder = k.rudder; inp.trim = ppg ? k.trim : 0;
+  inp.autoTrim = !ppg;                           // always: stick centred = 1 g in level flight (flightModel.js autoTrim)
+  if (!ppg && input.pressed(['BracketLeft', 'BracketRight'])) flash('TRIM IS AUTOMATIC', 1.0);
 
   // ASSIST (F): auto-trim, bank hold, turn coordination and stall / g protection (paraglider:
   // counter-steers when the toggles are released). Off = raw stick and rudder.
@@ -373,7 +375,7 @@ function readControls(s2, inp, dt) {
     settings.assist = !settings.assist;
     saveSettings();
     flash(settings.assist
-      ? (ppg ? 'ASSIST ON · WING LEVELLER' : 'ASSIST ON · AUTO-TRIM · BANK HOLD · PROTECTION')
+      ? (ppg ? 'ASSIST ON · WING LEVELLER' : 'ASSIST ON · BANK HOLD · LEVEL TURNS · PROTECTION')
       : 'ASSIST OFF · STICK & RUDDER', 1.6);
   }
   inp.assist = settings.assist;
@@ -765,7 +767,7 @@ function update(dt) {
       fov: camera.fov, autopilot, timeScale, brightness: hudBright, declutter,
       flash: flashT > 0 ? flashText : '',
       hudCfg: { ...def.hud, apLabel: def.kind === 'jet' ? 'AP ALT' : (def.kind === 'ppg' ? 'CRUISE HOLD' : 'AP ALT+SPD') },
-      trim: s2.trim, assist: s2.assist && !autopilot, overlay: hudOverlay[def.id] ?? !def.hud.classic,
+      trim: s2.trim, autoTrim: s2.autoTrim, assist: s2.assist && !autopilot, overlay: hudOverlay[def.id] ?? !def.hud.classic,
       wing: def.kind === 'ppg' ? { brakeL: s2.brakeL, brakeR: s2.brakeR, bar: s2.speedBar, collapse: s2.collapse, collapseL: s2.collapseL, collapseR: s2.collapseR, lineG: s2.lineG } : null,
       label: def.label,
       sight: vis.sight || null, turnRate: qRotate(s2.q, s2.omega), omega: s2.omega, fuelFrac: s2.fuelFrac,

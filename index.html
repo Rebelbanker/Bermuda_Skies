@@ -78,20 +78,22 @@
           <button id="joySetup" class="btn">Set up axes</button>
           <button id="joySkip" class="btn hidden">Skip</button>
           <button id="joyReset" class="btn">Reset axes</button>
+          <button id="joyRevTwist" class="btn">Reverse twist</button>
+          <button id="joyRevRocker" class="btn">Reverse rocker</button>
         </div>
         <details><summary>What the buttons do</summary>
           <div class="ctl-grid" id="joyButtons"></div>
-          <p>Hat forward / back: trim nose down / up · left / right: zoom in / out. The throttle lever takes over when you move it.</p>
+          <p>Hat left / right: zoom in / out · forward / back: paraglider trimmers. The throttle lever takes over when you move it.</p>
         </details>
       </div>
     </div>
     <div class="controls">
       <div class="controls-title">CONTROLS · DOS F-15 STRIKE EAGLE III STYLE</div>
       <div class="ctl-grid">
-        <span><b>↑ / ↓</b></span><span>Stick forward / back (nose <span data-pitch-up>dive</span> / <span data-pitch-down>climb</span>) — hold for more, it springs back to the trim when you let go</span>
+        <span><b>↑ / ↓</b></span><span>Stick forward / back (nose <span data-pitch-up>dive</span> / <span data-pitch-down>climb</span>) — hold for more; let go and the aircraft trims itself to 1 g, holding its climb angle</span>
         <span><b>← / →</b></span><span>Stick left / right (roll) · paraglider: brake toggles</span>
-        <span><b>[</b> / <b>]</b> · <b>SHIFT ↑ / ↓</b></span><span>Trim nose down / up (paraglider: trimmers fast / slow)</span>
-        <span><b>F</b></span><span>ASSIST on / off — auto-trim, bank hold, coordinated turns, stall &amp; g protection (starts off: raw stick and rudder)</span>
+        <span><b>[</b> / <b>]</b> · <b>SHIFT ↑ / ↓</b></span><span>Paraglider trimmers fast / slow (the aeroplanes trim themselves)</span>
+        <span><b>F</b></span><span>ASSIST on / off — bank hold, level turns, coordinated turns, stall &amp; g protection (starts off: raw stick and rudder)</span>
         <span><b>=</b> / <b>-</b></span><span>Throttle up / down (hold to keep moving)</span>
         <span><b>SHIFT =</b> / <b>SHIFT -</b></span><span>Max / min power</span>
         <span><b>A</b></span><span>Afterburner (jet; lights at full power)</span>
@@ -111,7 +113,7 @@
       </div>
     </div>
     <div class="tips" id="menuTips">
-      <b>Tips:</b> real stick and rudder: trim with [ / ] until it flies hands-off · F = ASSIST
+      <b>Tips:</b> real stick and rudder · pitch trim is automatic · F = ASSIST
     </div>
     <div class="tips" style="opacity:.6;font-size:11px">Map data © OpenStreetMap contributors (ODbL) · elevation &amp; bathymetry from Mapzen/AWS Terrain Tiles. HUD heading is magnetic (Bermuda variation ≈ 14°W).</div>
   </div>
@@ -133,7 +135,7 @@
 <div id="pause" class="overlay hidden">
   <div class="panel">
     <h2>PAUSED</h2>
-    <p class="crash-reason">↑ / ↓ stick (paraglider: speed bar / brakes) · ← / → roll (paraglider: toggles) · Q / E rudder (weight shift) · [ / ] trim · F ASSIST · = / - throttle (SHIFT max / min) · P autopilot · B brakes · A afterburner &amp; G gear (jet) · F1–F6 / 1–6 views · 0 default view · SHIFT T time</p>
+    <p class="crash-reason">↑ / ↓ stick (paraglider: speed bar / brakes) · ← / → roll (paraglider: toggles) · Q / E rudder (weight shift) · trim is automatic (paraglider trimmers [ / ]) · F ASSIST · = / - throttle (SHIFT max / min) · P autopilot · B brakes · A afterburner &amp; G gear (jet) · F1–F6 / 1–6 views · 0 default view · SHIFT T time</p>
     <div class="btn-col">
       <button id="btnResume" class="btn primary">Resume <small>(ESC)</small></button>
       <button id="btnMenu2" class="btn">Quit to menu</button>
@@ -147,7 +149,7 @@
     <div class="ctl-grid">
       <span><b>↑ / ↓</b></span><span>Stick fwd / back</span>
       <span><b>← / →</b></span><span>Roll / PPG toggles</span>
-      <span><b>[ / ]</b> · <b>F</b></span><span>Trim dn / up · ASSIST</span>
+      <span><b>F</b> · <b>[ / ]</b></span><span>ASSIST · PPG trimmers</span>
       <span><b>= / -</b> (SHIFT max/min)</span><span>Throttle</span>
       <span><b>A</b> · <b>P</b></span><span>Afterburner · Autopilot</span>
       <span><b>G</b> · <b>B</b> · <b>Q / E</b></span><span>Gear · Brakes · Rudder / weight shift</span>

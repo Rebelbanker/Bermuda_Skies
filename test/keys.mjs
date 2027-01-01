@@ -25,9 +25,9 @@ export class KeyPilot {
   get input() { return this.model.input; }
   // one game tick (main.js readControls + model.step)
   tick(dt = 1 / 30) {
-    const k = mapKeys((c) => this.held.has(c), this.sticks, dt);
+    const k = mapKeys((c) => this.held.has(c), this.sticks, dt, { autoTrim: this.id !== 'ppg' });
     const inp = this.model.input;
-    inp.pitch = k.pitch; inp.roll = k.roll; inp.rudder = k.rudder; inp.trim = k.trim;
+    inp.pitch = k.pitch; inp.roll = k.roll; inp.rudder = k.rudder; inp.trim = k.trim; inp.autoTrim = this.id !== 'ppg';
     if (this.autopilot && (k.pitchDir || k.rollDir)) this.autopilot = false;
     if (this.s.onGround) this.autopilot = false;
     const apWas = inp.autopilot;

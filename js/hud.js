@@ -105,6 +105,7 @@ const HUD_JET = { speedSpan: 60, speedMinor: 10, speedMajor: 50, altSpan: 600, a
 function trimText(s) {
   const t = Math.round((s.trim || 0) * 100);
   if (s.wing) return t > 3 ? `TRIM SLOW ${t}` : t < -3 ? `TRIM FAST ${-t}` : 'TRIM NEUTRAL';
+  if (s.autoTrim) return 'TRIM AUTO';
   return `TRIM ${t > 0 ? '+' : ''}${t}`;
 }
 // the one blinking warning (most urgent first)

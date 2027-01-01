@@ -101,10 +101,10 @@ try {
   expect(Math.abs(b1 - b0) < 10, `bank stays put hands-off (${b0.toFixed(1)}° -> ${b1.toFixed(1)}°)`);
   await hold('ArrowLeft', 0.8); await advance(0.8);
   expect((await flight()).bankR < -5, '← rolls back through level into a left bank');
-  // trim: ] trims nose up
+  // trim is automatic: ] does nothing
   const t0 = (await flight()).trim;
   await hold('BracketRight', 1.0);
-  expect((await flight()).trim > t0 + 0.1, `] trims nose up (${t0.toFixed(2)} -> ${(await flight()).trim.toFixed(2)})`);
+  expect(Math.abs((await flight()).trim - t0) < 0.1, `] leaves the automatic trim alone (${t0.toFixed(2)} -> ${(await flight()).trim.toFixed(2)})`);
   await hold('BracketLeft', 1.0);
   // ASSIST (F): holds the bank it is left in
   await tap('KeyF'); await advance(0.2);

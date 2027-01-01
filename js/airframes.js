@@ -225,7 +225,7 @@ export const ULTRALIGHT = {
   vCruise: 22.5,
   vSpinMax: 30,
   groundPitch: 0,
-  steerFade: [6, 16], steerWithRoll: 0.6,
+  steerFade: [6, 16], steerWithRoll: 0.6,   autoTrimAoA: 0.17,
   airfoils: {
     wing: { a: 4.7, a0: -3.5 * D, aStall: 14 * D, aStallNeg: 11 * D, stallWidth: 2.5 * D, cn90: 1.75, cd0: 0.012, e: 0.75, ar: 6.8,
       cm0: -0.06, clCap: 2.4, tauSep: 0.8, tauAtt: 4, cpShift: 0.06, flapStall: 0.55,
@@ -273,7 +273,7 @@ export const ULTRALIGHT = {
     feel: { q0: 460, push: 0.6 },                    // full stick ≈ 5 g above ~53 kt
     yawDamper: 0, yawDamperMax: 0,
     apRollGain: 0.9, apPitchGain: 0.3, apPitchDamp: 0.5, apTrimRate: 0.6,
-    assistTrimRate: 0.4, assistPitchGain: 0.3, assistPitchDamp: 0.45, assistRollGain: 0.8, assistYawGain: 2.5,
+    autoTrimRate: 0.7, assistTrimRate: 0.4, assistPitchGain: 0.3, assistPitchDamp: 0.45, assistRollGain: 0.8, assistYawGain: 2.5,
     autothrottle: true, autothrottleBase: 0.55,
   },
   limits: { hardLandVy: 3.4, bankCrash: 0.45, gMax: 4.4, gMin: -2, slopeCrash: 0.33, slopeCrashSpeed: 8 },
@@ -299,7 +299,7 @@ export const GOOSE = {
   vCruise: 68,
   vSpinMax: 50,
   groundPitch: 0.03,
-  steerFade: [5, 16], steerWithRoll: 0.5,
+  steerFade: [5, 16], steerWithRoll: 0.5,   autoTrimAoA: 0.17,
   airfoils: {
     wing: { a: 4.6, a0: -2.4 * D, aStall: 15.5 * D, aStallNeg: 11 * D, stallWidth: 2.4 * D, cn90: 1.75, cd0: 0.012, e: 0.78, ar: 6.35,
       cm0: -0.07, clCap: 2.6, tauSep: 0.8, tauAtt: 4, cpShift: 0.07, flapStall: 0.2,
@@ -371,7 +371,7 @@ export const GOOSE = {
     feel: { q0: 1500, push: 0.6 },
     yawDamper: 0, yawDamperMax: 0,
     apRollGain: 1.2, apPitchGain: 0.28, apPitchDamp: 0.5, apTrimRate: 0.5,
-    assistTrimRate: 0.35, assistPitchGain: 0.28, assistPitchDamp: 0.45, assistRollGain: 0.8, assistYawGain: 2.5,
+    autoTrimRate: 0.7, assistTrimRate: 0.35, assistPitchGain: 0.28, assistPitchDamp: 0.45, assistRollGain: 0.8, assistYawGain: 2.5,
     autothrottle: true, autothrottleBase: 0.5,
   },
   limits: { hardLandVy: 3.4, bankCrash: 0.3, gMax: 4.0, gMin: -1.5, slopeCrash: 0.3, slopeCrashSpeed: 22 },
@@ -500,7 +500,7 @@ export const CLIPPER = {
   vCruise: 70,
   vSpinMax: 55,
   groundPitch: 0.03,
-  steerFade: [5, 18], steerWithRoll: 0.5,
+  steerFade: [5, 18], steerWithRoll: 0.5,   autoTrimAoA: 0.17,
   airfoils: {
     wing: { a: 4.7, a0: -2.4 * D, aStall: 18 * D, aStallNeg: 11 * D, stallWidth: 2.8 * D, cn90: 1.75, cd0: 0.012, e: 0.8, ar: 8.06,
       cm0: -0.07, clCap: 2.6, tauSep: 0.9, tauAtt: 4, cpShift: 0.07, flapStall: 0.2,
@@ -571,7 +571,7 @@ export const CLIPPER = {
     feel: { q0: 2000, push: 0.6 },
     yawDamper: 0, yawDamperMax: 0,
     apRollGain: 1.0, apPitchGain: 0.28, apPitchDamp: 0.5, apTrimRate: 0.5,
-    assistTrimRate: 0.35, assistPitchGain: 0.28, assistPitchDamp: 0.45, assistRollGain: 0.8, assistYawGain: 2.5,
+    autoTrimRate: 0.7, assistTrimRate: 0.35, assistPitchGain: 0.28, assistPitchDamp: 0.45, assistRollGain: 0.8, assistYawGain: 2.5,
     autothrottle: true, autothrottleBase: 0.5,
   },
   limits: { hardLandVy: 4.2, bankCrash: 0.25, gMax: 3.0, gMin: -1.0, slopeCrash: 0.3, slopeCrashSpeed: 22 },
