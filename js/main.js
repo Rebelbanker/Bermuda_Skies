@@ -18,6 +18,8 @@ import { Input } from './input.js';
 import { UI } from './ui.js';
 import { AIRCRAFT } from './aircraft.js';
 import { makeSticks, mapKeys } from './controls.js';
+import { Joystick, addJoystick } from './joystick.js';
+import { JoystickPanel } from './joystick-ui.js';
 import { qRotate, qRotateInv, clamp } from './math3d.js';
 import { createPost, PRESET_ORDER } from './post.js';
 import { createFx, createAircraftFx } from './fx.js';
@@ -185,6 +187,11 @@ const hudCanvas = document.getElementById('hud');
 const hud = new HUD(hudCanvas);
 const audio = new AudioSys();
 const input = new Input(window);
+let joyStore = null;
+try { joyStore = localStorage; } catch { /* storage unavailable */ }
+const joy = new Joystick({ storage: joyStore });
+const joyPanel = new JoystickPanel(joy);
+input.joyDown = joy.held;
 
 let state = 'menu';           // menu | fly | paused | crashed
 // views (F-15 Strike Eagle III numbering): F1 cockpit, F2 full HUD (no panel),
@@ -219,7 +226,7 @@ window.__bs = {
   get model() { return model; }, get jet() { return craft.visual; }, get aircraft() { return craft.id; },
   get craft() { return craft; },
   selectAircraft: (id) => selectAircraft(id),
-  settings, scene, camera, renderer, scenery, post, life,
+  settings, scene, camera, renderer, scenery, post, life, joy,
 };
 
 function hudResize() {
@@ -276,6 +283,7 @@ function startGame(mode) {
   model.input.throttle = throttleCmd;
   model.input.pitch = 0; model.input.roll = 0; model.input.rudder = 0; model.input.trim = 0;
   for (const k of Object.values(craft.sticks)) k.reset();
+  joy.newFlight();
   model.input.autopilot = false;
   model.input.assist = settings.assist;
   abCmd = false;
@@ -354,7 +362,8 @@ function readControls(s2, inp, dt) {
   // FORWARD = nose DOWN, ↓ = stick BACK = nose UP; "Invert pitch" (menu or I) swaps them.
   // Paraglider: ↓ = both brakes, ↑ = speed bar, ← / → = brake toggles, Q / E = weight shift.
   // TRIM: [ = nose down, ] = nose up (paraglider: trimmers fast / slow); SHIFT + ↑ / ↓ trims too.
-  const k = mapKeys((code) => input.isDown(code), craft.sticks, dt, { invertPitch: settings.invertPitch });
+  // A real joystick (js/joystick.js) works at the same time: whichever is deflected further wins.
+  const k = addJoystick(mapKeys((code) => input.isDown(code), craft.sticks, dt, { invertPitch: settings.invertPitch }), joy, craft.sticks);
   const { pitchDir, rollDir } = k;
   inp.pitch = k.pitch; inp.roll = k.roll; inp.rudder = k.rudder; inp.trim = k.trim;
 
@@ -392,6 +401,7 @@ function readControls(s2, inp, dt) {
     if (ev.shift) throttleCmd = 0;
     else throttleCmd = Math.max(0, throttleCmd - (ev.repeat ? 0.02 : 0.1));
   }
+  if (joy.throttle !== null) throttleCmd = joy.throttle;       // the throttle lever, when it is moved
   throttleCmd = Math.round(throttleCmd * 100) / 100;
   // AFTERBURNER (A): toggles; lighting it slams the throttle to MIL power
   if (input.pressed('KeyA', { alt: false })) {
@@ -543,6 +553,11 @@ function update(dt) {
   const def = craft.def;
   const vis = craft.visual;
   const cam = def.camera;
+
+  const joyChange = joy.poll();
+  if (joyChange) flash(joyChange === 'connected' ? `JOYSTICK CONNECTED · ${joy.name.toUpperCase()}` : 'JOYSTICK DISCONNECTED', 2);
+  for (const ev of joy.events) input.events.push(state === 'crashed' && ev.code === 'Escape' ? { ...ev, code: 'KeyR' } : ev);
+  if (state === 'menu') joyPanel.update(); else joy.cancelSetup();
 
   if (state === 'menu') {
     // slow orbit around the selected aircraft's ground start (the runway / the beach)

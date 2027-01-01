@@ -167,6 +167,22 @@ the menu or press **I** in flight (saved in your browser).
 | **?** | Toggle on-screen help |
 | **I** | Invert pitch (↑ = climb) |
 
+### Joystick and throttle
+
+Works together with the keyboard; made for the Thrustmaster T.Flight Hotas X. Open the game, press any button on the
+stick (browsers hide it until then) and check the bars in the menu's **Joystick & throttle** panel. If a bar moves the
+wrong way or not at all, use **Set up axes**. Stick = roll and pitch, twist or the throttle's rocker = rudder, hat = trim
+(forward / back) and zoom (left / right). The throttle lever takes over when you move it.
+
+| Button | Action | Button | Action |
+|---|---|---|---|
+| **1** | Brakes while held | **7** | Afterburner |
+| **2** | Cockpit / chase view | **8** | Next view |
+| **3** | Autopilot | **9 / 10** | Zoom out / in |
+| **4** | ASSIST | **11** | HUD declutter |
+| **5** | Landing gear | **12** | Pause (after a crash: fly again) |
+| **6** | Brakes / airbrake on / off | | |
+
 Lightning F1: the real aircraft's Light Fighter Sight (amber gyro sight on the reflector glass; the round spot lights when
 the ground ahead is in missile range) with a few helper numbers beside it (Y hides them, D thins them). F2 keeps the full HUD.
 
@@ -408,6 +424,7 @@ js/math3d.js    pure vector/quaternion math (no three dependency)
 js/flightModel.js  the 6-DoF flight model for all six aircraft (pure JS, Node-testable)
 js/airframes.js    airframe descriptions for all six aircraft (all tuning lives here)
 js/controls.js     keyboard joystick + key mapping (shared by the game and the tests)
+js/joystick.js     joystick + throttle: axes, buttons, axis set-up (js/joystick-ui.js: its menu panel)
 js/world.js     loads the baked map (land cover, roads, elevation, bathymetry, buildings)
 js/terrain.js   terrain chunks + land texture from the map, runway frame, physics height, blob shadow
 js/aircraft.js  aircraft registry: model, visual, starts, camera, HUD scales, sound, hints, crash text

@@ -30,6 +30,7 @@ export class Input {
     this.down = new Set();
     this.events = [];          // this frame's keydowns: {code, shift, alt, repeat}
     this.target = target;
+    this.joyDown = null;       // key codes held by joystick buttons (js/joystick.js)
     this.onKeyDown = (e) => {
       // leave browser / OS shortcuts alone (Cmd+R, Ctrl+W, ...). On macOS a held
       // Cmd also swallows the keyup of other keys, so drop held state.
@@ -49,7 +50,7 @@ export class Input {
   }
 
   isDown(...codes) {
-    return codes.some((c) => this.down.has(c));
+    return codes.some((c) => this.down.has(c) || this.joyDown?.has(c));
   }
 
   // First (non-auto-repeat) press of any of the codes this frame.

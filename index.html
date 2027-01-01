@@ -62,6 +62,29 @@
       <button id="btnAir" class="btn">☁ Start in flight · 2,000 ft</button>
     </div>
     <label class="opt"><input type="checkbox" id="optInvert" /> Invert pitch (↑ = climb, like a game pad) — or press <b>I</b> in flight</label>
+    <div class="controls joy">
+      <div class="controls-title">JOYSTICK &amp; THROTTLE</div>
+      <p id="joyStatus"></p>
+      <div id="joyLive" class="hidden">
+        <p id="joyAsk" class="joy-ask hidden"></p>
+        <div class="joy-axes">
+          <span>Roll</span><div class="joy-bar mid"><i id="joyRoll"></i></div><span>right</span>
+          <span>Pitch</span><div class="joy-bar mid"><i id="joyPitch"></i></div><span>back</span>
+          <span>Rudder</span><div class="joy-bar mid"><i id="joyRudder"></i></div><span>right</span>
+          <span>Throttle</span><div class="joy-bar"><i id="joyThrottle"></i></div><span>full</span>
+        </div>
+        <p id="joyButton"></p>
+        <div class="joy-btns">
+          <button id="joySetup" class="btn">Set up axes</button>
+          <button id="joySkip" class="btn hidden">Skip</button>
+          <button id="joyReset" class="btn">Reset axes</button>
+        </div>
+        <details><summary>What the buttons do</summary>
+          <div class="ctl-grid" id="joyButtons"></div>
+          <p>Hat forward / back: trim nose down / up · left / right: zoom in / out. The throttle lever takes over when you move it.</p>
+        </details>
+      </div>
+    </div>
     <div class="controls">
       <div class="controls-title">CONTROLS · DOS F-15 STRIKE EAGLE III STYLE</div>
       <div class="ctl-grid">

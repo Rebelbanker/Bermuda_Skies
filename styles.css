@@ -205,3 +205,14 @@ html, body {
   .ac-card { padding: 10px 4px 8px; font-size: 13px; }
   .ctl-grid { grid-template-columns: 130px 1fr; }
 }
+/* menu: joystick panel */
+.joy p { font-size: 13px; margin: 4px 0; }
+.joy .joy-ask { font-size: 17px; font-weight: 700; color: var(--sand); margin: 8px 0; }
+.joy-axes { display: grid; grid-template-columns: 64px 1fr 40px; gap: 5px 10px; align-items: center; font-size: 12px; margin: 8px 0; }
+.joy-bar { position: relative; height: 9px; border-radius: 5px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.joy-bar.mid::after { content: ''; position: absolute; left: 50%; top: 0; width: 1px; height: 100%; background: rgba(255, 255, 255, 0.5); }
+.joy-bar i { position: absolute; top: 0; height: 100%; background: var(--green); }
+.joy-btns { display: flex; gap: 8px; margin: 8px 0; }
+.joy-btns .btn { padding: 6px 14px; font-size: 13px; width: auto; }
+.joy summary { cursor: pointer; font-size: 13px; }
+.joy details .ctl-grid { margin-top: 6px; }
